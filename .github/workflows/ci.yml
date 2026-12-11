@@ -1,0 +1,122 @@
+name: CI
+
+# Every push is built and tested. When everything is green, changes pushed to any branch other than
+# `main` are merged into `main` automatically (add "[skip merge]" to the head commit message to
+# opt out). A GitHub release with SkinEditor.exe is published whenever VERSION names a version
+# that has no release yet - that is what the in-app updater downloads.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, test, Windows exe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ mingw-w64 \
+            xorg-dev libgl1-mesa-dev libglu1-mesa-dev xvfb python3
+
+      - name: Configure (native)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build (native)
+        run: cmake --build build
+
+      - name: Unit tests
+        run: ./build/core_tests
+
+      - name: Translations are complete
+        run: python3 tools/check_i18n.py
+
+      - name: Smoke test the GUI (virtual display)
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" ./build/skineditor --demo --frames 10 --screenshot smoke.png
+          test -s smoke.png
+
+      - name: Cross-compile Windows build
+        run: |
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+          cmake --build build-win
+          x86_64-w64-mingw32-strip build-win/SkinEditor.exe
+          ls -l build-win/SkinEditor.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkinEditor-windows
+          path: build-win/SkinEditor.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshot
+          path: smoke.png
+
+  publish:
+    name: Merge to main and release
+    needs: build
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge into main
+        if: github.ref != 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip merge]')
+        run: |
+          set -e
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="${GITHUB_REF#refs/heads/}"
+          git fetch origin main
+          git checkout -B main origin/main
+          if git merge --ff-only "origin/$branch"; then
+            echo "Fast-forwarded main to $branch"
+          else
+            git merge --no-ff -m "Merge branch '$branch' into main (automatic, CI green)" "origin/$branch"
+          fi
+          git push origin main
+
+      - name: Check out the final main (so the release matches it)
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SkinEditor-windows
+          path: dist
+
+      - name: Publish release if the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          # Only publish what main really contains (skip when this run is for an old commit)
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists - bump VERSION to publish a new one."
+            exit 0
+          fi
+          last="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          if [ -n "$last" ]; then range="$last..HEAD"; else range="HEAD"; fi
+          git log --no-merges --pretty='- %s' $range | head -40 > notes.md || true
+          [ -s notes.md ] || echo "- First release" > notes.md
+          gh release create "$tag" dist/SkinEditor.exe \
+            --target main --title "SkinEditor $version" --notes-file notes.md

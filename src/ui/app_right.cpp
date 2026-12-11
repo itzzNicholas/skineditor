@@ -370,10 +370,6 @@ void App::drawRightPanel(const ImVec2& pos, const ImVec2& size) {
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     ImGui::Begin("##right", nullptr, fl);
-    const float pad = ImGui::GetStyle().WindowPadding.x;
-    const float side = std::min(size.x - pad * 2, size.y * 0.47f);
-    drawView3D(ImGui::GetCursorScreenPos(), ImVec2(size.x - pad * 2, side));
-    ImGui::Spacing();
     drawSkinLayers();
     ImGui::Spacing();
     drawPartsPanel();
@@ -381,9 +377,31 @@ void App::drawRightPanel(const ImVec2& pos, const ImVec2& size) {
     ImGui::PopStyleVar();
 }
 
+void App::swapMainView() {
+    cfg_.mainView3D = !cfg_.mainView3D;
+    viewInit_ = false;
+    dirty3d_ = true;
+    notify(cfg_.mainView3D ? tr("Main view: 3D model") : tr("Main view: 2D texture"), 1.5f);
+}
+
+// Small "swap" button in the corner of a view. Returns true while the mouse is over it.
+bool App::drawSwapButton(const ImVec2& pos, const ImVec2& size, bool bottom) {
+    const char* label = cfg_.mainView3D ? tr("Make 2D the main view") : tr("Make 3D the main view");
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    const float bw = ts.x + S(16);
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + size.x - bw - S(8), bottom ? pos.y + size.y - S(30) : pos.y + S(6)));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.14f, 0.18f, 0.75f));
+    bool clicked = ImGui::Button(trId(label, "swapview"), ImVec2(bw, 0));
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s  (Tab)", tr("Swap the big and the small view"));
+    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+    if (clicked) swapMainView();
+    return hot;
+}
+
 // ---- 3D view -------------------------------------------------------------------------------------------------------
 
-void App::render3DNow(int w, int h) {
+void App::render3DNow(int w, int h, bool highQuality) {
     if (w < 8 || h < 8) return;
     if (img3d_.w != w || img3d_.h != h) {
         img3d_ = Image(w, h);
@@ -391,62 +409,172 @@ void App::render3DNow(int w, int h) {
     }
     Render3DOptions opt;
     opt.ghost = true;
+    opt.grid = cfg_.grid3D;
+    opt.faceBorders = cfg_.borders3D;
+    opt.centerLines = cfg_.centers3D;
+    opt.centerPoints = cfg_.points3D;
+    opt.ssaa = highQuality ? 2 : 1;
     doc_->visibleBoxes(opt.boxVisible);
     render3D(doc_->composite(), doc_->map(), doc_->layout(), cam_, opt, img3d_);
     tex3d_.upload(img3d_);
     dirty3d_ = false;
 }
 
-void App::drawView3D(const ImVec2& pos, const ImVec2& sizeIn) {
+// Outline of the brush footprint on the model (white) and on the mirrored side (blue, Dual Mode).
+void App::drawBrushFootprint3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph, int tx, int ty, float fx, float fy, ImU32 col) {
+    const SkinMap& m = doc_->map();
+    const int res = doc_->res();
+    if (tx < 0 || ty < 0 || tx >= res || ty >= res) return;
+    int box = m.boxAt(tx, ty);
+    if (box < 0) return;
+    Face face = (Face)m.faceAt(tx, ty);
+    IRect fr = m.faceRectPx(box, face);
+    if (fr.w <= 0 || fr.h <= 0) return;
+    float sz = tool_ == Tool::Pencil ? (float)ts_.pencilSize : tool_ == Tool::Brush ? ts_.brushSize : tool_ == Tool::Eraser ? ts_.eraserSize : tool_ == Tool::Line ? ts_.lineSize : 1.0f;
+    const bool round = tool_ != Tool::Pencil && sz > 1.0f;
+    std::vector<ImVec2> pts;
+    auto add = [&](float x, float y) {
+        float s = std::min(1.0f, std::max(0.0f, (x - fr.x) / fr.w)), t = std::min(1.0f, std::max(0.0f, (y - fr.y) / fr.h));
+        float p[3], sx, sy;
+        facePoint(doc_->layout(), box, face, s, t, p);
+        if (projectPoint(cam_, pw, ph, p[0], p[1], p[2], sx, sy)) pts.push_back(ImVec2(pos.x + sx, pos.y + sy));
+    };
+    if (round) {
+        float cx = fx, cy = fy;
+        if (ts_.snap) {
+            if ((int)std::lround(sz) % 2 == 1) { cx = std::floor(fx) + 0.5f; cy = std::floor(fy) + 0.5f; }
+            else { cx = std::round(fx); cy = std::round(fy); }
+        }
+        const int N = 40;
+        for (int i = 0; i <= N; i++) {
+            float a = 6.2831853f * i / N;
+            add(cx + std::cos(a) * sz * 0.5f, cy + std::sin(a) * sz * 0.5f);
+        }
+    } else {
+        int n = std::max(1, (int)std::lround(sz));
+        float x0 = std::floor(fx) - n / 2, y0 = std::floor(fy) - n / 2;
+        // sample the square edges so it bends correctly across the projection
+        for (int i = 0; i <= 4; i++) add(x0 + n * i / 4.0f, y0);
+        for (int i = 1; i <= 4; i++) add(x0 + n, y0 + n * i / 4.0f);
+        for (int i = 1; i <= 4; i++) add(x0 + n * (4 - i) / 4.0f, y0 + n);
+        for (int i = 1; i <= 4; i++) add(x0, y0 + n * (4 - i) / 4.0f);
+    }
+    if (pts.size() > 1) {
+        dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(0, 0, 0, 200), ImDrawFlags_None, 3.0f);
+        dl->AddPolyline(pts.data(), (int)pts.size(), col, ImDrawFlags_None, 1.5f);
+    }
+}
+
+void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
-    const int pw = std::max(8, (int)sizeIn.x), ph = std::max(8, (int)(sizeIn.y - S(30)));
-    const ImVec2 size((float)pw, (float)ph);
+    const bool big = cfg_.mainView3D;
+    const int pw = std::max(8, (int)size.x), ph = std::max(8, (int)size.y);
     pos3d_ = pos;
     size3d_ = size;
-    if (dirty3d_ || last3dW_ != pw || last3dH_ != ph || !tex3d_.valid()) {
-        render3DNow(pw, ph);
-        last3dW_ = pw;
-        last3dH_ = ph;
+
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGuiWindowFlags wf = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                          ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::Begin("##view3d", nullptr, wf);
+    setAnchor("view3d", pos, ImVec2(pos.x + size.x, pos.y + size.y));
+
+    // Render: fast (scaled down, no supersampling) while the user is moving the camera or painting,
+    // crisp (2x2 supersampling) as soon as things are still.
+    const bool interacting = orbit_ || pan3D_ || (stroke_ && strokeFrom3D_);
+    const bool hq = !interacting && (double)pw * ph < 2.4e6;
+    const float scale = interacting ? (big ? 0.55f : 0.8f) : 1.0f;
+    const int rw = std::max(8, (int)(pw * scale)), rh = std::max(8, (int)(ph * scale));
+    if (dirty3d_ || last3dW_ != rw || last3dH_ != rh || !tex3d_.valid() || last3dHQ_ != hq) {
+        render3DNow(rw, rh, hq);
+        last3dW_ = rw;
+        last3dH_ = rh;
+        last3dHQ_ = hq;
     }
+
     ImGui::SetCursorScreenPos(pos);
     ImGui::InvisibleButton("##v3d", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-    const bool hovered = ImGui::IsItemHovered();
+    bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddImageRounded(tex3d_.tid(), pos, ImVec2(pos.x + size.x, pos.y + size.y), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, S(6));
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(60, 66, 80, 255), S(6));
-    setAnchor("view3d", pos, ImVec2(pos.x + size.x, pos.y + size.y));
+    dl->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), true);
+    dl->AddImage(tex3d_.tid(), pos, ImVec2(pos.x + size.x, pos.y + size.y));
+
+    // ---- overlay buttons (they take priority over the model underneath)
+    bool uiHot = drawSwapButton(pos, size, !big);
+    {
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + S(8), pos.y + S(6)));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.14f, 0.18f, 0.75f));
+        const char* names[] = {"Front", "Back", "Right", "Left", "Top", "Reset"};
+        for (int i = 0; i < 6; i++) {
+            if (i) ImGui::SameLine(0, S(4));
+            if (ImGui::SmallButton(trId(names[i], names[i]))) {
+                cameraPreset(cam_, i);
+                dirty3d_ = true;
+            }
+            uiHot |= ImGui::IsItemHovered() || ImGui::IsItemActive();
+        }
+        ImGui::PopStyleColor();
+        if (big) {
+            ImGui::SetCursorScreenPos(ImVec2(pos.x + S(8), pos.y + S(34)));
+            auto toggle = [&](const char* label, const char* id, bool& v, const char* tip) {
+                ImGui::PushStyleColor(ImGuiCol_Button, v ? ImVec4(0.20f, 0.55f, 0.42f, 0.90f) : ImVec4(0.12f, 0.14f, 0.18f, 0.75f));
+                if (ImGui::SmallButton(trId(label, id))) {
+                    v = !v;
+                    dirty3d_ = true;
+                }
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                uiHot |= ImGui::IsItemHovered() || ImGui::IsItemActive();
+                ImGui::SameLine(0, S(4));
+            };
+            toggle("Grid", "g3grid", cfg_.grid3D, tr("Show the pixel grid on the model (Ctrl+G)"));
+            toggle("Borders", "g3bord", cfg_.borders3D, tr("Outline every face of the model"));
+            toggle("Center lines", "g3cl", cfg_.centers3D, tr("Vertical and horizontal center line of every face (Ctrl+Shift+G)"));
+            toggle("Center points", "g3cp", cfg_.points3D, tr("A dot in the center of every face"));
+            ImGui::NewLine();
+        }
+    }
+    if (uiHot) hovered = false;
 
     const ImVec2 local(io.MousePos.x - pos.x, io.MousePos.y - pos.y);
     bool ed[kBoxCount], vis[kBoxCount];
     editable(ed);
     doc_->visibleBoxes(vis);
+    const bool tool3D = tool_ == Tool::Pencil || tool_ == Tool::Brush || tool_ == Tool::Eraser || tool_ == Tool::Line;
     hover3dValid_ = false;
-    if (hovered && !float_.active) {
+    Hit hoverEd;
+    bool hoverEdValid = false;
+    if (hovered && !float_.active && !orbit_ && !pan3D_) {
+        if (tool3D || tool_ == Tool::Bucket) hoverEdValid = pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, ed, nullptr, hoverEd);
         Hit h;
         if (pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, vis, &doc_->composite(), h)) {
             hover3d_ = h;
             hover3dValid_ = true;
+        } else if (hoverEdValid) {
+            hover3d_ = hoverEd;
+            hover3dValid_ = true;
         }
     }
     if (hovered && io.MouseWheel != 0 && !io.KeyCtrl) {
-        cam_.dist = std::min(220.0f, std::max(28.0f, cam_.dist * std::pow(0.9f, io.MouseWheel)));
+        cam_.dist = std::min(260.0f, std::max(14.0f, cam_.dist * std::pow(0.9f, io.MouseWheel)));
         dirty3d_ = true;
     }
-    // orbit: right / middle mouse, Alt+left, or left drag that started off the model
-    if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
-                    (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left))))
-        orbit_ = true;
-    const bool tool3D = tool_ == Tool::Pencil || tool_ == Tool::Brush || tool_ == Tool::Eraser || tool_ == Tool::Line;
-    if (hovered && !orbit_ && !stroke_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !float_.active) {
+    // camera: right drag = orbit, middle drag (or Space + left drag) = move, Alt + left drag = orbit
+    const bool space = ImGui::IsKeyDown(ImGuiKey_Space) && !io.WantTextInput;
+    if (hovered && !orbit_ && !pan3D_) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) orbit_ = true;
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (space && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) pan3D_ = true;
+    }
+    if (hovered && !orbit_ && !pan3D_ && !stroke_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !float_.active) {
         Hit h;
         if (tool3D || tool_ == Tool::Bucket) {
-            bool hit = pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, ed, nullptr, h);
+            bool hit = hoverEdValid;
             if (hit) {
-                if (tool3D) {
-                    beginStroke(h.fx, h.fy, tool_, true);
-                } else {
-                    bucketAt(h.tx, h.ty);
-                }
+                h = hoverEd;
+                if (tool3D) beginStroke(h.fx, h.fy, tool_, true);
+                else bucketAt(h.tx, h.ty);
             } else {
                 orbit_ = true;  // dragging the background rotates the model
             }
@@ -460,13 +588,24 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& sizeIn) {
         }
     }
     if (orbit_) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             cam_.yaw -= io.MouseDelta.x * 0.55f;
             cam_.pitch = std::min(89.0f, std::max(-89.0f, cam_.pitch + io.MouseDelta.y * 0.45f));
             if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) dirty3d_ = true;
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         } else {
             orbit_ = false;
+            dirty3d_ = true;  // re-render in full quality
+        }
+    }
+    if (pan3D_) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle) || (space && ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+            panCamera(cam_, io.MouseDelta.x, io.MouseDelta.y, ph);
+            if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) dirty3d_ = true;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        } else {
+            pan3D_ = false;
+            dirty3d_ = true;
         }
     }
     if (stroke_ && strokeFrom3D_) {
@@ -484,29 +623,38 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& sizeIn) {
             }
         } else {
             endStroke();
+            dirty3d_ = true;
         }
     }
-    if (hovered && !io.WantTextInput) {
+    if (hovered && !io.WantTextInput && !io.KeyCtrl) {
         for (int i = 0; i < 6; i++)
             if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false)) {
                 cameraPreset(cam_, i);
                 dirty3d_ = true;
             }
     }
-    // view buttons
-    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + size.y + S(4)));
-    const char* names[] = {"Front", "Back", "Right", "Left", "Top", "Reset"};
-    const float bw = (sizeIn.x - S(5) * 5) / 6.0f;
-    for (int i = 0; i < 6; i++) {
-        if (i) ImGui::SameLine(0, S(5));
-        if (ImGui::Button(trId(names[i], names[i]), ImVec2(bw, 0))) {
-            cameraPreset(cam_, i == 5 ? 5 : i);
-            dirty3d_ = true;
+
+    // ---- brush footprint on the model (what you see is where the paint lands)
+    if (hoverEdValid && !orbit_ && !pan3D_ && !stroke_ && !tutorialActive_ && !showWelcome_) {
+        drawBrushFootprint3D(dl, pos, pw, ph, hoverEd.tx, hoverEd.ty, hoverEd.fx, hoverEd.fy, IM_COL32(255, 255, 255, 235));
+        if (dualMode_) {
+            int mi = doc_->map().mirrorOf((size_t)hoverEd.ty * doc_->res() + hoverEd.tx);
+            if (mi >= 0) {
+                int mx = mi % doc_->res(), my = mi / doc_->res();
+                drawBrushFootprint3D(dl, pos, pw, ph, mx, my, mx + 0.5f, my + 0.5f, IM_COL32(120, 220, 255, 230));
+            }
         }
     }
-    // hint overlay
-    dl->AddText(ImVec2(pos.x + S(8), pos.y + S(6)), IM_COL32(255, 255, 255, 120), tr("3D - drag to paint, right-drag to rotate"));
-    if (dualMode_) dl->AddText(ImVec2(pos.x + S(8), pos.y + size.y - S(22)), IM_COL32(120, 220, 255, 220), tr("Dual Mode on"));
+
+    // hints
+    if (big) {
+        dl->AddText(ImVec2(pos.x + S(10), pos.y + size.y - S(22)), IM_COL32(255, 255, 255, 110),
+                    tr("Paint on the model  |  Right-drag: rotate  |  Middle-drag: move  |  Wheel: zoom"));
+        if (dualMode_) dl->AddText(ImVec2(pos.x + size.x - S(110), pos.y + size.y - S(22)), IM_COL32(120, 220, 255, 230), tr("Dual Mode on"));
+    }
+    dl->PopClipRect();
+    ImGui::End();
+    ImGui::PopStyleVar(2);
 }
 
 }  // namespace sk

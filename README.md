@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <b>The free, HD, 3D skin editor that never forgets what you did.</b><br>
+  <b>The free, HD, <u>WYSIWYG 3D</u> skin editor that never forgets what you did.</b><br>
   Made for people who build Minecraft-style characters for stories, servers and roleplay.
 </p>
 
 <p align="center">
-  <a href="https://github.com/itzzNicholas/skineditor/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-SkinEditor.exe-3ddc97?style=for-the-badge&logo=windows"></a>
+  <a href="https://github.com/itzzNicholas/skineditor/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-SkinEditor--Setup.exe-3ddc97?style=for-the-badge&logo=windows"></a>
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=for-the-badge">
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus">
   <img alt="Free" src="https://img.shields.io/badge/price-free%20forever-ff69b4?style=for-the-badge">
@@ -32,8 +32,13 @@ So I built the editor I wanted - with the help of an AI - and it turned out to b
 
 ## Download
 
-Grab **`SkinEditor.exe`** from the [latest release](https://github.com/itzzNicholas/skineditor/releases/latest) and double-click it.
-It is a single portable file - no installer, nothing else to install. The app tells you when a new version is out and can update itself.
+Grab it from the [latest release](https://github.com/itzzNicholas/skineditor/releases/latest):
+
+* **`SkinEditor-Setup.exe`** - the **installer** (recommended). No administrator rights needed: it installs for your user, adds a Start menu entry
+  (and an optional desktop shortcut), opens `.skineditor` files with a double-click, and has an uninstaller. Your skins are never touched.
+* **`SkinEditor.exe`** - the **portable app**: a single file, nothing to install, run it from anywhere (even a USB stick).
+
+The app tells you when a new version is out and can update itself.
 
 Windows is the main target today. macOS and Linux come next, then Android (the code is already split so the editing engine has no UI or OS dependency).
 
@@ -47,7 +52,8 @@ The in-app welcome window sorts everything into three groups.
 | **HD skins up to 1024 x 1024** | Presets **Classic 64**, **Bedrock 128**, **Super HD 256**, **Ultra HD 512** - or any size up to 1024. Export to PNG. |
 | **Real tools** | **Pencil** (single pixel), **Brush** (soft, Paint.NET style), **Bucket**, **Eraser**, **Line**, color **Picker**, **Select** and **Move**. |
 | **Bucket with a twist** | Hold **Shift** and drag with the left mouse button to *draw the area you want to fill*, release to fill it. |
-| **2D + full 360-degree 3D** | Paint on the flat skin *or straight onto the 3D model*. Mouse wheel zoom, drag to pan/rotate. |
+| **WYSIWYG 3D editor** | The **big 3D model is the editor**: paint straight on the real skin and see exactly what you get, from any angle. A ring on the model shows where the brush will land (and the mirrored spot in Dual mode). Right-drag rotates, middle-drag moves, wheel zooms. The flat 2D skin stays one click (or `Tab`) away for precise work. |
+| **Grid and guides** | Toggle a **pixel grid**, **face borders**, a vertical + horizontal **center line** and a **center point** on every face - on the 3D model *and* on the 2D skin. They are drawn on the model, so they hide correctly behind it. |
 | **All skin layers** | Edit base *and* outer layer (hat, jacket, sleeves, pants). Hide any layer with the eye; **hold** a row (with a progress animation) to *focus only on that layer* - SkinEditor hides the others for you. Hold again, or pick another, to leave. |
 | **Colors that behave** | Hue/saturation wheel, transparency, paste any **HEX**, color picker right on the skin, and **drop an image on the color panel** to pick a color from the reference (the window closes after the pick). |
 | **One `.skineditor` file** | Like a Photoshop file: parts, full history and the maximum resolution travel together, so you can open the project on any PC. |
@@ -56,7 +62,7 @@ The in-app welcome window sorts everything into three groups.
 ### Useful
 | | |
 |---|---|
-| **BetterUndo** (*Tools > BetterUndo*) | Every action lives in a small window. Click a step to travel back; later steps stay visible but **blurred** and can be redone. Change something from the past and a new, **named Road** starts - nothing is ever deleted unless *you* delete it, and the whole tree is saved in the project. |
+| **BetterUndo** (*Tools > BetterUndo*) | Every action lives in a small window. Click a step to travel back; later steps stay visible but **blurred** and can be redone. Nothing is ever deleted. **Roads** (alternative versions) are optional and **off by default**: turn them on and every edit from the past starts a **named Road** you can come back to; leave them off and BetterUndo is a simple straight line (alternatives are still kept safely, just hidden). The whole tree is saved in the project. |
 | **Parts** | Layers like in Paint.NET: hair, eyes, clothes... reorder them, opacity, blend modes, merge down, build a part from a selection. |
 | **Smart Parts** | Put *Eyes* under *Hair*: where the hair covers them it keeps its color but subtly shows the eyes underneath, as if the hair were hiding the real eyes. |
 | **Custom Presets** | Select one or more parts of a skin, right-click > **Create Preset**. Later right-click > **Load Preset** puts them back in **exactly the same place** as a *new part* (it never replaces anything). Different skin size? It is resized automatically, with a warning. |
@@ -71,6 +77,9 @@ The in-app welcome window sorts everything into three groups.
 * Automatic updates from GitHub.
 * Completely free. No ads. No intrusive anything.
 
+<p align="center">
+  <img src="docs/screenshots/guides.png" alt="3D editor with grid, center lines and center points" width="92%">
+</p>
 <p align="center">
   <img src="docs/screenshots/betterundo.png" alt="BetterUndo with two Roads" width="48%">
   <img src="docs/screenshots/welcome.png" alt="Welcome window" width="48%">
@@ -97,8 +106,10 @@ The in-app welcome window sorts everything into three groups.
 | Erase while drawing | hold `Ctrl` |
 | Pick a color with any tool | `Alt` + click |
 | Zoom | mouse wheel |
-| Pan the 2D view | middle mouse, or `Space` + drag |
-| Rotate the 3D model | right mouse drag in the 3D view |
+| Pan the view | middle mouse, or `Space` + drag |
+| Rotate the 3D model | right mouse drag in the 3D view (or `Alt` + left drag) |
+| Swap the big view (3D / 2D) | `Tab` |
+| Pixel grid / center lines + points | `Ctrl+G` / `Ctrl+Shift+G` |
 | Fit to window | `0` |
 | 3D camera presets | `1`-`6` |
 | Tutorial | `F1` |
@@ -134,8 +145,9 @@ Handy options while developing: `skineditor --demo` (loads a demo skin), `--scre
 src/core      GUI-free engine: image ops, skin layout & UV maps, parts, history tree, tools,
               software 3D renderer, file formats, update check, i18n  (fully unit tested)
 src/platform  OS integration: native dialogs, clipboard, HTTP, self-update (Windows + POSIX)
-src/ui        Dear ImGui application: canvas, 3D view, panels, dialogs, BetterUndo, tutorial
+src/ui        Dear ImGui application: 3D editor, 2D canvas, panels, dialogs, BetterUndo, tutorial
 tests         core_tests: ~190,000 checks (geometry, mirroring, history, file round-trips...)
+installer     NSIS script for SkinEditor-Setup.exe (makensis -DVERSION=... installer/skineditor.nsi)
 tools         asset generator and the translation checker
 ```
 
@@ -146,9 +158,9 @@ To add or fix a translation, edit `src/core/i18n_it.cpp` (the English text is th
 Every push is built and tested by GitHub Actions (`.github/workflows/ci.yml`). When everything is green:
 
 1. changes pushed to a branch are **merged into `main` automatically** (put `[skip merge]` in the commit message to opt out);
-2. if `VERSION` contains a version without a release yet, a **GitHub release `vX.Y.Z`** is published with `SkinEditor.exe`.
+2. if `VERSION` contains a version without a release yet, a **GitHub release `vX.Y.Z`** is published with `SkinEditor-Setup.exe` (NSIS installer, built from `installer/skineditor.nsi`) and the portable `SkinEditor.exe`.
 
-SkinEditor checks `releases/latest` of this repository at startup, and offers to download and install the new `SkinEditor.exe` (Preferences lets you turn that off).
+SkinEditor checks `releases/latest` of this repository at startup, and offers to download and install the new `SkinEditor.exe` (it replaces the installed or portable copy in place) (Preferences lets you turn that off).
 
 ## Roadmap
 

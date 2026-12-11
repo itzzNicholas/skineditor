@@ -71,6 +71,14 @@ void App::loadSettings() {
     cfg_.showGrid = j.boolean("showGrid", true);
     cfg_.showGuides = j.boolean("showGuides", true);
     cfg_.dualMode = j.boolean("dualMode", false);
+    cfg_.roads = j.boolean("roads", false);
+    cfg_.mainView3D = j.boolean("mainView3D", true);
+    cfg_.grid3D = j.boolean("grid3D", false);
+    cfg_.borders3D = j.boolean("borders3D", false);
+    cfg_.centers3D = j.boolean("centers3D", false);
+    cfg_.points3D = j.boolean("points3D", false);
+    cfg_.centers2D = j.boolean("centers2D", false);
+    cfg_.points2D = j.boolean("points2D", false);
     cfg_.lastDir = j.str("lastDir");
     cfg_.lastExportDir = j.str("lastExportDir");
     cfg_.uiScale = (float)j.num("uiScale", 0.0);
@@ -102,6 +110,14 @@ void App::saveSettings() {
     j.set("showGrid", cfg_.showGrid);
     j.set("showGuides", cfg_.showGuides);
     j.set("dualMode", cfg_.dualMode);
+    j.set("roads", cfg_.roads);
+    j.set("mainView3D", cfg_.mainView3D);
+    j.set("grid3D", cfg_.grid3D);
+    j.set("borders3D", cfg_.borders3D);
+    j.set("centers3D", cfg_.centers3D);
+    j.set("points3D", cfg_.points3D);
+    j.set("centers2D", cfg_.centers2D);
+    j.set("points2D", cfg_.points2D);
     j.set("lastDir", cfg_.lastDir);
     j.set("lastExportDir", cfg_.lastExportDir);
     j.set("uiScale", (double)cfg_.uiScale);
@@ -374,8 +390,18 @@ void App::frame() {
         ImGui::PopStyleVar();
         setAnchor("options", pos, ImVec2(pos.x + ws.x - leftW - rightW, pos.y + optH));
     }
-    drawCanvas(ImVec2(wp.x + leftW, wp.y + optH), ImVec2(ws.x - leftW - rightW, bodyH - optH));
-    drawRightPanel(ImVec2(wp.x + ws.x - rightW, wp.y), ImVec2(rightW, bodyH));
+    // The big view (3D model by default) in the middle, the other one as a small view on top of the right column.
+    const ImVec2 mainPos(wp.x + leftW, wp.y + optH), mainSize(ws.x - leftW - rightW, bodyH - optH);
+    const float miniH = std::min(rightW, bodyH * 0.44f);
+    const ImVec2 miniPos(wp.x + ws.x - rightW, wp.y), miniSize(rightW, miniH);
+    if (cfg_.mainView3D) {
+        drawView3D(mainPos, mainSize);
+        drawCanvas(miniPos, miniSize);
+    } else {
+        drawCanvas(mainPos, mainSize);
+        drawView3D(miniPos, miniSize);
+    }
+    drawRightPanel(ImVec2(wp.x + ws.x - rightW, wp.y + miniH), ImVec2(rightW, bodyH - miniH));
     {
         ImGui::SetNextWindowPos(ImVec2(wp.x, wp.y + bodyH));
         ImGui::SetNextWindowSize(ImVec2(ws.x, statusH));
@@ -745,6 +771,11 @@ bool App::ensureFork(std::function<void()> retry) {
         return true;
     }
     if (!pendingFork_.empty()) return true;
+    if (!cfg_.roads) {
+        // Roads are switched off: keep the old future safe on a silently created Road.
+        pendingFork_ = "Auto " + std::to_string(hist_.branches().size());
+        return true;
+    }
     fork_.open = true;
     fork_.name[0] = 0;
     fork_.retry = std::move(retry);
@@ -952,10 +983,17 @@ void App::applyShortcuts() {
         else if (pressed(ImGuiKey_A)) opSelectAll();
         else if (pressed(ImGuiKey_J)) opSelectionToPart(true);
         else if (pressed(ImGuiKey_H)) showHistory_ = !showHistory_;
+        else if (pressed(ImGuiKey_G)) {
+            if (shift) { cfg_.centers3D = !cfg_.centers3D; cfg_.points3D = cfg_.centers3D; cfg_.centers2D = cfg_.centers3D; cfg_.points2D = cfg_.centers3D; }
+            else { cfg_.grid3D = !cfg_.grid3D; cfg_.showGrid = cfg_.grid3D; }
+            dirty3d_ = true;
+            saveSettings();
+        }
         else if (pressed(ImGuiKey_D)) sel_.clear();
         return;
     }
     if (pressed(ImGuiKey_F1)) startTutorial();
+    if (pressed(ImGuiKey_Tab) && !float_.active) swapMainView();
     if (float_.active) {
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) applyFloating();
         else if (pressed(ImGuiKey_Escape)) cancelFloating();

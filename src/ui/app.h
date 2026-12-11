@@ -36,6 +36,12 @@ struct Settings {
     bool showGrid = true;
     bool showGuides = true;
     bool dualMode = false;
+    bool roads = false;       // BetterUndo Roads (named branches); off by default
+    bool mainView3D = true;   // the 3D model is the main editor, the 2D texture is secondary
+    // guides in the 3D view
+    bool grid3D = false, borders3D = false, centers3D = false, points3D = false;
+    // extra guides in the 2D view (face borders + names = showGuides, pixel grid = showGrid)
+    bool centers2D = false, points2D = false;
     std::vector<std::string> recent;
     std::string lastDir;
     std::string lastExportDir;
@@ -281,7 +287,10 @@ private:
 
     // ---- 3D view (app_view3d.cpp)
     void drawView3D(const ImVec2& pos, const ImVec2& size);
-    void render3DNow(int w, int h);
+    void render3DNow(int w, int h, bool highQuality);
+    void drawBrushFootprint3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph, int tx, int ty, float fx, float fy, ImU32 col);
+    void swapMainView();
+    bool drawSwapButton(const ImVec2& pos, const ImVec2& size, bool bottom = false);
 
     // ---- dialogs (app_dialogs.cpp)
     void drawDialogs();
@@ -387,6 +396,9 @@ private:
     bool dirty3d_ = true;
     int last3dW_ = 0, last3dH_ = 0;
     bool orbit_ = false;
+    bool pan3D_ = false;
+    bool last3dHQ_ = false;
+    ImVec2 lastCanvasSize_;
     bool paint3D_ = false;
     ImVec2 pos3d_, size3d_;
     Hit hover3d_;

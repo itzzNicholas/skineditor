@@ -659,14 +659,14 @@ void App::drawWelcome() {
         static const Item essentials[] = {
             {"HD skins up to 1024 x 1024", "Start from Classic (64), Bedrock (128), Super HD (256) or Ultra HD (512), or pick any size up to 1024. Export as PNG."},
             {"Draw with real tools", "Pencil, Brush (like Paint.NET), Bucket, Eraser and Line. Hold Shift with the Bucket and drag to fill any shape you draw."},
-            {"Edit in 2D and 360-degree 3D", "Paint on the flat skin or directly on the 3D model. Zoom and move with the mouse, rotate freely."},
+            {"WYSIWYG 3D editor", "Paint directly on the real 3D model and see exactly what you get, from every angle. The flat 2D skin is always there for precise work: Tab swaps the two views."},
             {"Full color control", "Color wheel, saturation, transparency, paste any HEX code, and a color picker right on the skin."},
             {"Every layer of the skin", "Edit the base skin and the outer layer. Hide layers with the eye, or hold a layer to focus only on it."},
             {"One .skineditor file", "Everything lives in a single file (parts, history, maximum resolution) so you can open it on any PC."},
             {"Export one size or many", "Export the skin as a single PNG or in as many resolutions as you want at once."},
         };
         static const Item useful[] = {
-            {"BetterUndo", "Tools > BetterUndo shows every action. Click one to travel there. Edit from the past and a new named Road starts; nothing is ever deleted."},
+            {"BetterUndo", "Tools > BetterUndo shows every action. Click one to travel there. Nothing is ever deleted. Turn on Roads to also keep alternative versions as named Roads."},
             {"Parts (layers)", "Create hair, eyes, clothes... as separate parts, reorder them, change opacity and blend mode, like layers in Paint.NET."},
             {"Smart Parts", "Put the eyes under the hair: the hair keeps its color but hints at the eyes below, as if it were hiding them."},
             {"Custom Presets", "Select areas, right-click > Create Preset. Later right-click > Load Preset puts it back in the same place, resized if needed, without replacing anything."},
@@ -678,6 +678,7 @@ void App::drawWelcome() {
         static const Item comforts[] = {
             {"Easy keyboard shortcuts", "P B G E L I S V for the tools, D for Dual Mode, X swaps colors, [ ] changes the size, Ctrl+Z / Ctrl+Y for undo."},
             {"Mouse navigation", "Wheel to zoom, middle button (or Space + drag) to move around, right-drag to rotate the 3D model."},
+            {"Grid and guides", "Pixel grid (Ctrl+G), face borders, center lines (Ctrl+Shift+G) and center points, on the 3D model and on the 2D skin. See the View menu."},
             {"Erase while drawing", "Hold Ctrl while using Pencil, Brush or Line to erase like a brush. Alt+click picks a color."},
             {"Quick tutorial", "A short skippable tour the first time. Open it again any time from Tools > App Tutorial."},
             {"English and Italiano", "Change the language from View > Language."},

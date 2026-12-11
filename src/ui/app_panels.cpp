@@ -225,8 +225,11 @@ void App::drawStatusBar() {
     }
     ImGui::SameLine(S(330));
     const History::Branch* br = hist_.branch(hist_.currentBranch());
-    ImGui::TextDisabled("%s  |  %dx%d  |  %s  |  %s: %s", doc_->name.c_str(), res, res, doc_->slim() ? tr("Slim arms") : tr("Classic arms"), tr("Road"),
-                        tr(br ? br->name.c_str() : "Main"));
+    if (cfg_.roads)
+        ImGui::TextDisabled("%s  |  %dx%d  |  %s  |  %s: %s", doc_->name.c_str(), res, res, doc_->slim() ? tr("Slim arms") : tr("Classic arms"), tr("Road"),
+                            tr(br ? br->name.c_str() : "Main"));
+    else
+        ImGui::TextDisabled("%s  |  %dx%d  |  %s", doc_->name.c_str(), res, res, doc_->slim() ? tr("Slim arms") : tr("Classic arms"));
     ImGui::SameLine(ImGui::GetWindowWidth() - S(430));
     ImGui::TextDisabled("%d%%", (int)std::lround(zoom_ * 100.0f));
     ImGui::SameLine();
@@ -298,8 +301,20 @@ void App::drawMenuBar() {
         if (ImGui::MenuItem(tr("Zoom In"))) zoom_ = std::min(120.0f, zoom_ * 1.25f);
         if (ImGui::MenuItem(tr("Zoom Out"))) zoom_ = std::max(0.4f, zoom_ / 1.25f);
         ImGui::Separator();
+        if (ImGui::MenuItem(cfg_.mainView3D ? tr("Make the 2D texture the main view") : tr("Make the 3D model the main view"), "Tab")) swapMainView();
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", tr("3D view guides"));
+        bool g3 = false;
+        g3 |= ImGui::MenuItem(tr("Grid"), "Ctrl+G", &cfg_.grid3D);
+        g3 |= ImGui::MenuItem(tr("Face borders"), nullptr, &cfg_.borders3D);
+        g3 |= ImGui::MenuItem(tr("Center lines"), "Ctrl+Shift+G", &cfg_.centers3D);
+        g3 |= ImGui::MenuItem(tr("Center points"), nullptr, &cfg_.points3D);
+        if (g3) dirty3d_ = true;
+        ImGui::TextDisabled("%s", tr("2D view guides"));
         ImGui::MenuItem(tr("Pixel Grid"), nullptr, &cfg_.showGrid);
         ImGui::MenuItem(tr("Face Guides"), nullptr, &cfg_.showGuides);
+        ImGui::MenuItem(tr("Center lines"), nullptr, &cfg_.centers2D);
+        ImGui::MenuItem(tr("Center points"), nullptr, &cfg_.points2D);
         ImGui::Separator();
         if (ImGui::BeginMenu(tr("3D Camera"))) {
             const char* names[] = {"Front", "Back", "Right", "Left", "Top", "Default"};
@@ -326,6 +341,7 @@ void App::drawMenuBar() {
     if (ImGui::BeginMenu(tr("Tools"))) {
         setAnchor("menu_tools", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         if (ImGui::MenuItem(tr("BetterUndo"), "Ctrl+H", showHistory_)) showHistory_ = !showHistory_;
+        if (ImGui::MenuItem(tr("Roads (alternative versions)"), nullptr, &cfg_.roads)) saveSettings();
         if (ImGui::MenuItem(tr("Presets..."))) {
             refreshPresets();
             showPresetMgr_ = true;

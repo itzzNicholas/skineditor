@@ -141,8 +141,46 @@ void cameraPreset(Camera& cam, int preset) {
         case 2: cam.yaw = -90; cam.pitch = 4; break;   // looking at the right side
         case 3: cam.yaw = 90; cam.pitch = 4; break;
         case 4: cam.yaw = 0; cam.pitch = 85; break;
-        default: cam.yaw = -32; cam.pitch = 14; break;
+        default: { Camera d; cam = d; break; }  // Reset: also recentres and re-zooms
     }
+}
+
+bool projectPoint(const Camera& cam, int w, int h, float x, float y, float z, float& sx, float& sy) {
+    Basis b = makeBasis(cam, w, h);
+    V3 d = V3{x, y, z} - b.eye;
+    float zf = dot(d, b.fwd);
+    if (zf <= 1e-3f) return false;
+    float nx = dot(d, b.right) / (zf * b.tanH * b.aspect), ny = dot(d, b.up) / (zf * b.tanH);
+    sx = (nx + 1.0f) * 0.5f * w;
+    sy = (1.0f - ny) * 0.5f * h;
+    return true;
+}
+
+void facePoint(const SkinLayout& layout, int box, Face f, float s, float t, float out[3]) {
+    const BoxDef& b = layout.box(box);
+    float ex = b.mx[0] - b.mn[0], ey = b.mx[1] - b.mn[1], ez = b.mx[2] - b.mn[2];
+    V3 p{0, 0, 0};
+    switch (f) {
+        case Face::Front: p = {b.mn[0] + s * ex, b.mx[1] - t * ey, b.mx[2]}; break;
+        case Face::Back: p = {b.mx[0] - s * ex, b.mx[1] - t * ey, b.mn[2]}; break;
+        case Face::Right: p = {b.mn[0], b.mx[1] - t * ey, b.mn[2] + s * ez}; break;
+        case Face::Left: p = {b.mx[0], b.mx[1] - t * ey, b.mx[2] - s * ez}; break;
+        case Face::Top: p = {b.mn[0] + s * ex, b.mx[1], b.mn[2] + t * ez}; break;
+        case Face::Bottom: p = {b.mn[0] + s * ex, b.mn[1], b.mn[2] + t * ez}; break;
+    }
+    out[0] = p.x; out[1] = p.y; out[2] = p.z;
+}
+
+void panCamera(Camera& cam, float dxPx, float dyPx, int viewH) {
+    Basis b = makeBasis(cam, 16, 16);
+    float k = 2.0f * b.tanH * cam.dist / (float)std::max(1, viewH);
+    V3 mv = b.right * (-dxPx * k) + b.up * (dyPx * k);
+    cam.tx += mv.x;
+    cam.ty += mv.y;
+    cam.tz += mv.z;
+    cam.tx = std::min(40.0f, std::max(-40.0f, cam.tx));
+    cam.ty = std::min(60.0f, std::max(-10.0f, cam.ty));
+    cam.tz = std::min(40.0f, std::max(-40.0f, cam.tz));
 }
 
 void render3D(const Image& tex, const SkinMap& map, const SkinLayout& layout, const Camera& cam,
@@ -151,53 +189,119 @@ void render3D(const Image& tex, const SkinMap& map, const SkinLayout& layout, co
     if (W <= 0 || H <= 0 || !tex.valid()) return;
     const Basis bs = makeBasis(cam, W, H);
 
+    const float pxAngle = 2.0f * bs.tanH / (float)H;  // world size of one screen pixel per unit of distance
+    const int ss = std::max(1, std::min(3, opt.ssaa));
+    const bool anyGuide = opt.grid || opt.faceBorders || opt.centerLines || opt.centerPoints;
+
+    // Colours drawn on top of a texel by the guides (returns true if the colour was changed).
+    auto guideColor = [&](const BoxHit& bh, const Hit& th, Color& c) {
+        const BoxDef& bd = layout.box(bh.box);
+        IRect fr = map.faceRectPx(bh.box, bh.face);
+        float ex = bd.mx[0] - bd.mn[0], ey = bd.mx[1] - bd.mn[1], ez = bd.mx[2] - bd.mn[2];
+        float wu, wv;  // world size of one texel along the face's u and v
+        switch (bh.face) {
+            case Face::Front: case Face::Back: wu = ex / fr.w; wv = ey / fr.h; break;
+            case Face::Right: case Face::Left: wu = ez / fr.w; wv = ey / fr.h; break;
+            default: wu = ex / fr.w; wv = ez / fr.h; break;
+        }
+        const float foot = bh.t * pxAngle;                // world size of a pixel here
+        const float fu = foot / wu, fv = foot / wv;       // ... in texels
+        const float lx = th.fx - fr.x, ly = th.fy - fr.y;
+        auto mix = [&](int r, int g, int b2, float a) {
+            c.r = (uint8_t)(c.r + (r - c.r) * a);
+            c.g = (uint8_t)(c.g + (g - c.g) * a);
+            c.b = (uint8_t)(c.b + (b2 - c.b) * a);
+            c.a = 255;
+        };
+        if (c.a == 0) c = Color(40, 44, 54, 255);
+        bool lightBg = luma(c) > 0.55f;
+        if (opt.grid && fu < 0.75f && fv < 0.75f) {
+            float du = std::fabs(lx - std::round(lx)), dv = std::fabs(ly - std::round(ly));
+            if (du < fu * 0.5f + 0.01f || dv < fv * 0.5f + 0.01f) {
+                float a = fu < 0.3f ? 0.34f : 0.24f;
+                if (lightBg) mix(0, 0, 0, a); else mix(255, 255, 255, a);
+            }
+        }
+        if (opt.faceBorders) {
+            if (lx < fu * 0.8f || lx > fr.w - fu * 0.8f || ly < fv * 0.8f || ly > fr.h - fv * 0.8f) mix(255, 255, 255, 0.55f);
+        }
+        if (opt.centerLines) {
+            if (std::fabs(lx - fr.w * 0.5f) < fu * 0.7f) mix(70, 200, 255, 0.85f);
+            if (std::fabs(ly - fr.h * 0.5f) < fv * 0.7f) mix(255, 100, 200, 0.85f);
+        }
+        if (opt.centerPoints) {
+            float dx = (lx - fr.w * 0.5f) / fu, dy = (ly - fr.h * 0.5f) / fv;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < 5.0f * 5.0f) mix(255, 230, 60, d2 < 3.4f * 3.4f ? 1.0f : 0.8f);
+        }
+    };
+
+    auto shadeAt = [&](float px, float py, float& outR, float& outG, float& outB) {
+        V3 d = rayDir(bs, W, H, px, py);
+        BoxHit hits[kBoxCount];
+        int n = 0;
+        for (int b = 0; b < kBoxCount; b++) {
+            if (!opt.boxVisible[b]) continue;
+            BoxHit bh;
+            bh.box = b;
+            if (intersectBox(layout.box(b), bs.eye, d, bh)) hits[n++] = bh;
+        }
+        sortHits(hits, n);
+        // background
+        float gy = py / H;
+        float br = 46 + 22 * (1 - gy), bg = 50 + 22 * (1 - gy), bb = 62 + 26 * (1 - gy);
+        if (opt.floorShadow && d.y < -1e-4f) {
+            float tt = -bs.eye.y / d.y;
+            float fxp = bs.eye.x + d.x * tt, fzp = bs.eye.z + d.z * tt;
+            float r = std::sqrt(fxp * fxp + fzp * fzp);
+            float k = std::min(1.0f, std::max(0.0f, (18.0f - r) / 14.0f));
+            k = k * k * (3 - 2 * k);
+            float sh = 1.0f - 0.38f * k;
+            br *= sh; bg *= sh; bb *= sh;
+            if (r < 40.0f && std::fabs(r - 22.0f) < 0.18f) { br += 14; bg += 14; bb += 14; }
+        }
+        float ar = 0, ag = 0, ab = 0, aa = 0;  // premultiplied accumulation front-to-back
+        for (int i = 0; i < n && aa < 0.999f; i++) {
+            Hit th;
+            texelOf(map, layout, hits[i], th);
+            Color c = tex.at(th.tx, th.ty);
+            if (c.a == 0) {
+                const bool base = layout.box(hits[i].box).layer == SkinLayer::Base;
+                if (!(opt.ghost && base)) {
+                    if (anyGuide && base) { /* guides on empty base texels still show */ } else continue;
+                } else {
+                    c = Color(205, 212, 224, 70);
+                }
+            }
+            if (anyGuide && layout.box(hits[i].box).layer == SkinLayer::Base) guideColor(hits[i], th, c);
+            else if (anyGuide && c.a) guideColor(hits[i], th, c);
+            float a = c.a / 255.0f;
+            float sh = kShade[(int)hits[i].face];
+            float w = a * (1.0f - aa);
+            ar += c.r * sh * w;
+            ag += c.g * sh * w;
+            ab += c.b * sh * w;
+            aa += w;
+        }
+        float rem = 1.0f - aa;
+        outR = ar + br * rem;
+        outG = ag + bg * rem;
+        outB = ab + bb * rem;
+    };
+
     auto renderRows = [&](int y0, int y1) {
         for (int y = y0; y < y1; y++) {
             for (int x = 0; x < W; x++) {
-                V3 d = rayDir(bs, W, H, x + 0.5f, y + 0.5f);
-                BoxHit hits[kBoxCount];
-                int n = 0;
-                for (int b = 0; b < kBoxCount; b++) {
-                    if (!opt.boxVisible[b]) continue;
-                    BoxHit bh;
-                    bh.box = b;
-                    if (intersectBox(layout.box(b), bs.eye, d, bh)) hits[n++] = bh;
-                }
-                sortHits(hits, n);
-                // background
-                float gy = (float)y / H;
-                float br = 46 + 22 * (1 - gy), bg = 50 + 22 * (1 - gy), bb = 62 + 26 * (1 - gy);
-                if (opt.floorShadow && d.y < -1e-4f) {
-                    float tt = -bs.eye.y / d.y;
-                    float fxp = bs.eye.x + d.x * tt, fzp = bs.eye.z + d.z * tt;
-                    float r = std::sqrt(fxp * fxp + fzp * fzp);
-                    float k = std::min(1.0f, std::max(0.0f, (18.0f - r) / 14.0f));
-                    k = k * k * (3 - 2 * k);
-                    float sh = 1.0f - 0.38f * k;
-                    br *= sh; bg *= sh; bb *= sh;
-                    if (r < 40.0f && std::fabs(r - 22.0f) < 0.18f) { br += 14; bg += 14; bb += 14; }
-                }
-                float ar = 0, ag = 0, ab = 0, aa = 0;  // premultiplied accumulation front-to-back
-                for (int i = 0; i < n && aa < 0.999f; i++) {
-                    Hit th;
-                    texelOf(map, layout, hits[i], th);
-                    Color c = tex.at(th.tx, th.ty);
-                    if (c.a == 0) {
-                        if (!opt.ghost || layout.box(hits[i].box).layer != SkinLayer::Base) continue;
-                        c = Color(205, 212, 224, 70);
+                float r = 0, g = 0, b = 0;
+                for (int sy = 0; sy < ss; sy++)
+                    for (int sx = 0; sx < ss; sx++) {
+                        float rr, gg, bb2;
+                        shadeAt(x + (sx + 0.5f) / ss, y + (sy + 0.5f) / ss, rr, gg, bb2);
+                        r += rr; g += gg; b += bb2;
                     }
-                    float a = c.a / 255.0f;
-                    float sh = kShade[(int)hits[i].face];
-                    float w = a * (1.0f - aa);
-                    ar += c.r * sh * w;
-                    ag += c.g * sh * w;
-                    ab += c.b * sh * w;
-                    aa += w;
-                }
-                float rem = 1.0f - aa;
-                Color o((uint8_t)std::min(255.0f, ar + br * rem), (uint8_t)std::min(255.0f, ag + bg * rem),
-                        (uint8_t)std::min(255.0f, ab + bb * rem), 255);
-                out.at(x, y) = o;
+                float inv = 1.0f / (ss * ss);
+                out.at(x, y) = Color((uint8_t)std::min(255.0f, r * inv), (uint8_t)std::min(255.0f, g * inv),
+                                     (uint8_t)std::min(255.0f, b * inv), 255);
             }
         }
     };

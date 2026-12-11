@@ -100,7 +100,10 @@ void App::endStroke() {
 void App::drawCanvas(const ImVec2& pos, const ImVec2& size) {
     canvasPos_ = pos;
     canvasSize_ = size;
-    if (!viewInit_) fitView(size);
+    if (!viewInit_ || std::fabs(lastCanvasSize_.x - size.x) > 1 || std::fabs(lastCanvasSize_.y - size.y) > 1) {
+        fitView(size);
+        lastCanvasSize_ = size;
+    }
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -166,6 +169,29 @@ void App::drawCanvas(const ImVec2& pos, const ImVec2& size) {
             }
         }
     }
+    // center lines / center points of every visible face
+    if (cfg_.centers2D || cfg_.points2D) {
+        bool vis[kBoxCount];
+        doc_->visibleBoxes(vis);
+        const SkinMap& m = doc_->map();
+        for (int b = 0; b < kBoxCount; b++) {
+            if (!vis[b]) continue;
+            for (int f = 0; f < kFaceCount; f++) {
+                IRect r = m.faceRectPx(b, (Face)f);
+                if (r.w <= 0 || r.h <= 0) continue;
+                const float cx = origin.x + (r.x + r.w * 0.5f) * zoom_, cy = origin.y + (r.y + r.h * 0.5f) * zoom_;
+                const ImVec2 a(origin.x + r.x * zoom_, origin.y + r.y * zoom_), c(origin.x + r.right() * zoom_, origin.y + r.bottom() * zoom_);
+                if (cfg_.centers2D) {
+                    dl->AddLine(ImVec2(cx, a.y), ImVec2(cx, c.y), IM_COL32(70, 200, 255, 150));
+                    dl->AddLine(ImVec2(a.x, cy), ImVec2(c.x, cy), IM_COL32(255, 100, 200, 150));
+                }
+                if (cfg_.points2D) {
+                    dl->AddCircleFilled(ImVec2(cx, cy), std::max(2.0f, S(2.5f)), IM_COL32(255, 220, 60, 230));
+                    dl->AddCircle(ImVec2(cx, cy), std::max(2.0f, S(2.5f)), IM_COL32(0, 0, 0, 160));
+                }
+            }
+        }
+    }
     dl->AddRect(origin, end, IM_COL32(255, 255, 255, 60));
 
     // selection
@@ -216,6 +242,10 @@ void App::drawCanvas(const ImVec2& pos, const ImVec2& size) {
     }
     drawFloatingOverlay(dl, origin);
 
+    {
+        const bool uiHot = drawSwapButton(pos, size);
+        if (uiHot) canvasHovered_ = false;
+    }
     dl->PopClipRect();
     ImGui::End();
     ImGui::PopStyleColor();

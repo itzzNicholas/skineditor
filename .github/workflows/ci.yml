@@ -2,7 +2,7 @@ name: CI
 
 # Every push is built and tested. When everything is green, changes pushed to any branch other than
 # `main` are merged into `main` automatically (add "[skip merge]" to the head commit message to
-# opt out). A GitHub release with SkinEditor.exe is published whenever VERSION names a version
+# opt out). A GitHub release with SkinEditor-Setup.exe (installer) and SkinEditor.exe (portable) is published whenever VERSION names a version
 # that has no release yet - that is what the in-app updater downloads.
 
 on:
@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build g++ mingw-w64 \
-            xorg-dev libgl1-mesa-dev libglu1-mesa-dev xvfb python3
+            xorg-dev libgl1-mesa-dev libglu1-mesa-dev xvfb python3 nsis
 
       - name: Configure (native)
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -55,10 +55,17 @@ jobs:
           x86_64-w64-mingw32-strip build-win/SkinEditor.exe
           ls -l build-win/SkinEditor.exe
 
+      - name: Build the Windows installer
+        run: |
+          makensis -V2 -DVERSION="$(tr -d '[:space:]' < VERSION)" -DEXE=../build-win/SkinEditor.exe installer/skineditor.nsi
+          mkdir -p dist
+          cp build-win/SkinEditor.exe installer/SkinEditor-Setup.exe dist/
+          ls -l dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: SkinEditor-windows
-          path: build-win/SkinEditor.exe
+          path: dist/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -118,5 +125,6 @@ jobs:
           if [ -n "$last" ]; then range="$last..HEAD"; else range="HEAD"; fi
           git log --no-merges --pretty='- %s' $range | head -40 > notes.md || true
           [ -s notes.md ] || echo "- First release" > notes.md
-          gh release create "$tag" dist/SkinEditor.exe \
+          # SkinEditor-Setup.exe = installer for people, SkinEditor.exe = portable app (also what the in-app updater downloads)
+          gh release create "$tag" dist/SkinEditor-Setup.exe dist/SkinEditor.exe \
             --target main --title "SkinEditor $version" --notes-file notes.md

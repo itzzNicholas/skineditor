@@ -54,7 +54,7 @@ bool parseLatestRelease(const std::string& js, ReleaseInfo& out) {
         std::string url = a.str("browser_download_url");
         if (url.empty()) continue;
         bool exe = name.size() > 4 && name.compare(name.size() - 4, 4, ".exe") == 0;
-        if (name == "SkinEditor.exe" || (exe && out.assetUrl.empty())) {
+        if (name == "SkinEditor.exe" || (exe && out.assetUrl.empty() && name.find("Setup") == std::string::npos)) {
             out.assetUrl = url;
             out.assetName = name;
         }

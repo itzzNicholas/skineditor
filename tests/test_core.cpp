@@ -311,6 +311,47 @@ TEST(render3d_and_dump) {
     }
 }
 
+TEST(render3d_projection_guides_pan) {
+    SkinLayout l(false);
+    SkinMap m(l, 64);
+    Image tex = templateSkin(l, 64);
+    Camera cam;
+    const int W = 400, H = 400;
+    bool all[kBoxCount];
+    for (bool& b : all) b = true;
+    // project the centre of the visible front face of the body and pick it back
+    float p[3], sx, sy;
+    facePoint(l, 2, Face::Front, 0.5f, 0.5f, p);  // box 2 = Body
+    CHECK(projectPoint(cam, W, H, p[0], p[1], p[2], sx, sy));
+    Hit h;
+    bool ok = pick3D(m, l, cam, W, H, sx, sy, all, nullptr, h);
+    CHECK(ok);
+    CHECK(h.face == Face::Front);
+    // the point is in front of the camera and projects inside the image
+    CHECK(sx > 0 && sx < W && sy > 0 && sy < H);
+    // guides change the picture, supersampling keeps its size
+    Image plain(W, H), grid(W, H), ss(W, H);
+    Render3DOptions o1;
+    render3D(tex, m, l, cam, o1, plain);
+    Render3DOptions o2;
+    o2.grid = o2.centerLines = o2.centerPoints = o2.faceBorders = true;
+    render3D(tex, m, l, cam, o2, grid);
+    int diff = 0;
+    for (size_t i = 0; i < plain.px.size(); i++)
+        if (plain.px[i] != grid.px[i]) diff++;
+    CHECK(diff > 500);
+    Render3DOptions o3;
+    o3.ssaa = 2;
+    render3D(tex, m, l, cam, o3, ss);
+    CHECK(ss.w == W && ss.h == H);
+    // panning moves the target but keeps it in range
+    Camera c2 = cam;
+    panCamera(c2, 50, 0, H);
+    CHECK(c2.tx != cam.tx || c2.tz != cam.tz);
+    for (int i = 0; i < 200; i++) panCamera(c2, 500, 500, H);
+    CHECK(std::fabs(c2.tx) <= 40.01f && c2.ty >= -10.01f && c2.ty <= 60.01f);
+}
+
 TEST(document_composite_and_blend) {
     Document d(64);
     int base = d.parts[0].id;

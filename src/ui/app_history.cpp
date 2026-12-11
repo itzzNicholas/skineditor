@@ -54,10 +54,15 @@ void App::drawHistoryWindow() {
     if (ImGui::Button(tr("Redo >"))) doRedo();
     if (!hist_.canRedo()) ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::TextDisabled("%d %s, %d %s", (int)hist_.nodes().size() - 1, tr("steps"), (int)hist_.branches().size(), hist_.branches().size() == 1 ? tr("road") : tr("roads"));
+    if (cfg_.roads) ImGui::TextDisabled("%d %s", (int)hist_.nodes().size() - 1, tr("steps"));
+    ImGui::SameLine();
+    if (ImGui::Checkbox(trId("Roads", "roadsonoff"), &cfg_.roads)) saveSettings();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr("Roads keep every alternative version when you edit from the past. Off: they are created silently, without asking for a name."));
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextWrapped("%s", tr("Click a step to go back to it. Blurred steps are in the future: click to redo them. Editing from the past starts a new Road; nothing is ever deleted."));
+    ImGui::TextWrapped("%s", cfg_.roads ? tr("Click a step to go back to it. Blurred steps are in the future: click to redo them. Editing from the past starts a new Road; nothing is ever deleted.")
+                                        : tr("Click a step to go back to it. Blurred steps are in the future: click to redo them. Nothing is ever deleted."));
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::Separator();
@@ -74,6 +79,68 @@ void App::drawHistoryWindow() {
     bool scrollToHead = lastHistHead_ != head;
     lastHistHead_ = head;
 
+    auto drawNode = [&](int id) {
+            const History::Node* n = hist_.node(id);
+            if (!n) return;
+            ImGui::PushID(id);
+            bool isHead = id == head;
+            bool onPath = hist_.onPathTo(id, head);       // already applied (an ancestor of head or head itself)
+            bool future = !onPath && hist_.onPathTo(head, id);  // reachable by redo from here
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float rh = ImGui::GetTextLineHeight() + S(8);
+            ImVec2 sz(ImGui::GetContentRegionAvail().x, rh);
+            ImGui::InvisibleButton("##node", sz);
+            bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !isHead) goTo = id;
+            if (isHead && scrollToHead) ImGui::SetScrollHereY(0.5f);
+            ImU32 bg = isHead ? IM_COL32(60, 150, 110, 200) : hov ? IM_COL32(70, 78, 96, 255) : IM_COL32(0, 0, 0, 0);
+            if (bg & 0xFF000000) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + rh), bg, S(4));
+            // timeline dot
+            ImVec2 dc(p.x + S(14), p.y + rh * 0.5f);
+            ImU32 dot = isHead ? IM_COL32(255, 255, 255, 255) : onPath ? IM_COL32(110, 230, 175, 255) : future ? IM_COL32(150, 160, 180, 90) : IM_COL32(120, 128, 150, 200);
+            dl->AddCircleFilled(dc, S(4), dot);
+            dl->AddLine(ImVec2(dc.x, p.y), ImVec2(dc.x, p.y + rh), IM_COL32(110, 120, 140, 90));
+            std::string label = tr(n->label.c_str());
+            ImVec2 tp(p.x + S(30), p.y + 4 * ui_);
+            ImU32 tc = isHead ? IM_COL32(255, 255, 255, 255) : onPath ? IM_COL32(225, 232, 240, 255) : IM_COL32(190, 198, 215, 255);
+            if (future) {
+                blurredText(dl, tp, tc, label.c_str(), S(1.3f));
+            } else {
+                dl->AddText(tp, tc, label.c_str());
+            }
+            std::string tm = clockText(n->time);
+            ImVec2 ts = ImGui::CalcTextSize(tm.c_str());
+            dl->AddText(ImVec2(p.x + sz.x - ts.x - S(8), tp.y), IM_COL32(140, 150, 170, future ? 90 : 200), tm.c_str());
+            if (hov) {
+                ImGui::BeginTooltip();
+                ImGui::Text("%s", label.c_str());
+                ImGui::TextDisabled("%s", isHead ? tr("You are here") : future ? tr("Click to redo up to here") : onPath ? tr("Click to go back to here") : tr("Click to jump to this step on another Road"));
+                ImGui::EndTooltip();
+            }
+            ImGui::PopID();
+    };
+
+    if (!cfg_.roads) {
+        // Roads are off: show one straight line (the current path plus what can be redone).
+        // Other Roads that already exist are kept safe and come back when Roads are enabled.
+        std::vector<int> line = hist_.pathToRoot(head);
+        std::reverse(line.begin(), line.end());
+        int cur = head;
+        for (int guard = 0; guard < 100000; guard++) {
+            const History::Node* n = hist_.node(cur);
+            if (!n || n->children.empty()) break;
+            auto it = hist_.state().redoChild.find(cur);
+            int nx = it != hist_.state().redoChild.end() ? it->second : n->children.back();
+            line.push_back(nx);
+            cur = nx;
+        }
+        for (int id : line) drawNode(id);
+        if (hist_.branches().size() > 1) {
+            ImGui::Spacing();
+            ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Other Roads exist and are safe. Turn Roads on to see them.")); ImGui::PopTextWrapPos();
+        }
+        roads.clear();
+    }
     for (int rid : roads) {
         const History::Branch* br = hist_.branch(rid);
         if (!br) continue;
@@ -131,46 +198,7 @@ void App::drawHistoryWindow() {
             }
         }
         if (ids.empty() || (ids.size() == 1 && rid != 0 && false)) ImGui::TextDisabled("%s", tr("(empty)"));
-        for (int id : ids) {
-            const History::Node* n = hist_.node(id);
-            if (!n) continue;
-            ImGui::PushID(id);
-            bool isHead = id == head;
-            bool onPath = hist_.onPathTo(id, head);       // already applied (an ancestor of head or head itself)
-            bool future = !onPath && hist_.onPathTo(head, id);  // reachable by redo from here
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            float rh = ImGui::GetTextLineHeight() + S(8);
-            ImVec2 sz(ImGui::GetContentRegionAvail().x, rh);
-            ImGui::InvisibleButton("##node", sz);
-            bool hov = ImGui::IsItemHovered();
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !isHead) goTo = id;
-            if (isHead && scrollToHead) ImGui::SetScrollHereY(0.5f);
-            ImU32 bg = isHead ? IM_COL32(60, 150, 110, 200) : hov ? IM_COL32(70, 78, 96, 255) : IM_COL32(0, 0, 0, 0);
-            if (bg & 0xFF000000) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + rh), bg, S(4));
-            // timeline dot
-            ImVec2 dc(p.x + S(14), p.y + rh * 0.5f);
-            ImU32 dot = isHead ? IM_COL32(255, 255, 255, 255) : onPath ? IM_COL32(110, 230, 175, 255) : future ? IM_COL32(150, 160, 180, 90) : IM_COL32(120, 128, 150, 200);
-            dl->AddCircleFilled(dc, S(4), dot);
-            dl->AddLine(ImVec2(dc.x, p.y), ImVec2(dc.x, p.y + rh), IM_COL32(110, 120, 140, 90));
-            std::string label = tr(n->label.c_str());
-            ImVec2 tp(p.x + S(30), p.y + 4 * ui_);
-            ImU32 tc = isHead ? IM_COL32(255, 255, 255, 255) : onPath ? IM_COL32(225, 232, 240, 255) : IM_COL32(190, 198, 215, 255);
-            if (future) {
-                blurredText(dl, tp, tc, label.c_str(), S(1.3f));
-            } else {
-                dl->AddText(tp, tc, label.c_str());
-            }
-            std::string tm = clockText(n->time);
-            ImVec2 ts = ImGui::CalcTextSize(tm.c_str());
-            dl->AddText(ImVec2(p.x + sz.x - ts.x - S(8), tp.y), IM_COL32(140, 150, 170, future ? 90 : 200), tm.c_str());
-            if (hov) {
-                ImGui::BeginTooltip();
-                ImGui::Text("%s", label.c_str());
-                ImGui::TextDisabled("%s", isHead ? tr("You are here") : future ? tr("Click to redo up to here") : onPath ? tr("Click to go back to here") : tr("Click to jump to this step on another Road"));
-                ImGui::EndTooltip();
-            }
-            ImGui::PopID();
-        }
+        for (int id : ids) drawNode(id);
         ImGui::Spacing();
         ImGui::PopID();
     }

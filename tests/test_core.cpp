@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "core/discord_rpc.h"
 #include "core/document.h"
+#include "core/gradient.h"
 #include "core/history.h"
 #include "core/i18n.h"
 #include "core/image.h"
@@ -841,6 +843,197 @@ TEST(update_check) {
     CHECK(isUpdateAvailable(r, "1.2.0"));
     CHECK(!isUpdateAvailable(r, "1.3.0"));
     CHECK(!parseLatestRelease("not json", r));
+}
+
+
+TEST(gradient_zones) {
+    Document doc(64, false);
+    int pid = doc.createPart("g");
+    bool all[kBoxCount];
+    for (bool& b : all) b = true;
+    // head front face = 8x8 at (8,8)
+    IRect face = doc.map().faceRectPx(0, Face::Front);
+    CHECK(face.w == 8 && face.h == 8);
+    GradientParams g;
+    g.stops = {{0, Color(255, 0, 0, 255)}, {1, Color(0, 0, 255, 255)}};
+    g.angle = 0;  // left -> right
+    IRect ch = applyGradient(doc, pid, {face}, g, all);
+    CHECK(ch == face);
+    Image* img = doc.partImage(pid);
+    CHECK(img->at(face.x, face.y) == Color(255, 0, 0, 255));
+    CHECK(img->at(face.right() - 1, face.y) == Color(0, 0, 255, 255));
+    CHECK(img->at(face.x + 3, face.y) == img->at(face.x + 3, face.bottom() - 1));  // constant down the columns
+    CHECK(img->at(face.x + 3, face.y).r > img->at(face.x + 4, face.y).r);
+    // outside the zone nothing changed
+    CHECK(img->at(face.x - 1, face.y).a == 0);
+    // reverse swaps the ends
+    img->clear();
+    g.reverse = true;
+    applyGradient(doc, pid, {face}, g, all);
+    CHECK(img->at(face.x, face.y) == Color(0, 0, 255, 255));
+    // vertical default angle
+    img->clear();
+    g.reverse = false;
+    g.angle = 90;
+    applyGradient(doc, pid, {face}, g, all);
+    CHECK(img->at(face.x, face.y) == Color(255, 0, 0, 255));
+    CHECK(img->at(face.x, face.bottom() - 1) == Color(0, 0, 255, 255));
+    CHECK(img->at(face.x, face.y) == img->at(face.right() - 1, face.y));
+    // bands: only 3 different colors
+    img->clear();
+    g.steps = 3;
+    applyGradient(doc, pid, {face}, g, all);
+    std::vector<Color> seen;
+    for (int y = face.y; y < face.bottom(); y++) {
+        Color c = img->at(face.x, y);
+        if (std::find(seen.begin(), seen.end(), c) == seen.end()) seen.push_back(c);
+    }
+    CHECK(seen.size() == 3);
+    // forbidden boxes are never touched; keepAlpha never fills empty texels
+    img->clear();
+    g.steps = 0;
+    bool none[kBoxCount] = {};
+    CHECK(applyGradient(doc, pid, {face}, g, none).empty());
+    CHECK(img->at(face.x, face.y).a == 0);
+    g.keepAlpha = true;
+    CHECK(applyGradient(doc, pid, {face}, g, all).empty());
+    img->at(face.x + 2, face.y + 2) = Color(10, 20, 30, 255);
+    CHECK(!applyGradient(doc, pid, {face}, g, all).empty());
+    CHECK(img->at(face.x + 2, face.y + 2).a == 255 && img->at(face.x + 1, face.y + 1).a == 0);
+    // radial: centre is the first stop
+    img->clear();
+    g = GradientParams();
+    g.type = GradType::Radial;
+    g.stops = {{0, Color(255, 255, 255, 255)}, {1, Color(0, 0, 0, 255)}};
+    applyGradient(doc, pid, {face}, g, all);
+    CHECK(luma(img->at(face.x + 3, face.y + 3)) > luma(img->at(face.x, face.y)));
+    // opacity 50% over an existing color
+    img->fill(Color(0, 0, 0, 255));
+    g = GradientParams();
+    g.stops = {{0, Color(200, 200, 200, 255)}, {1, Color(200, 200, 200, 255)}};
+    g.opacity = 0.5f;
+    applyGradient(doc, pid, {face}, g, all);
+    CHECK(std::abs((int)img->at(face.x, face.y).r - 100) <= 1);
+    // face span: every face of the selection gets its own full range
+    img->clear();
+    g = GradientParams();
+    g.span = GradSpan::Face;
+    g.stops = {{0, Color(255, 0, 0, 255)}, {1, Color(0, 255, 0, 255)}};
+    IRect front = doc.map().faceRectPx(0, Face::Front), back = doc.map().faceRectPx(0, Face::Back);
+    applyGradient(doc, pid, {front, back}, g, all);
+    CHECK(img->at(front.x, front.y) == Color(255, 0, 0, 255) && img->at(back.x, back.y) == Color(255, 0, 0, 255));
+    CHECK(img->at(front.x, front.bottom() - 1) == Color(0, 255, 0, 255) && img->at(back.x, back.bottom() - 1) == Color(0, 255, 0, 255));
+    // model span: the same height has the same color on every side of the head
+    img->clear();
+    g.span = GradSpan::Model;
+    IRect right = doc.map().faceRectPx(0, Face::Right);
+    applyGradient(doc, pid, {front, back, right}, g, all);
+    CHECK(img->at(front.x, front.y + 3) == img->at(back.x, back.y + 3));
+    CHECK(img->at(front.x, front.y + 3) == img->at(right.x, right.y + 3));
+    CHECK(img->at(front.x, front.y).g < img->at(front.x, front.bottom() - 1).g);
+    // stops get sorted and padded
+    GradientParams bad;
+    bad.stops = {{0.8f, Color(1, 1, 1, 255)}, {0.2f, Color(2, 2, 2, 255)}};
+    normalizeStops(bad);
+    CHECK(bad.stops[0].pos < bad.stops[1].pos);
+    bad.stops.resize(1);
+    normalizeStops(bad);
+    CHECK(bad.stops.size() == 2);
+    // sampling the middle of black -> white gives grey, HSL path between red and green goes through yellow
+    GradientParams bw;
+    Color mid = sampleGradient(bw, 0.5f);
+    CHECK(std::abs((int)mid.r - 128) <= 1 && mid.r == mid.g && mid.g == mid.b);
+    GradientParams hs;
+    hs.interp = GradInterp::HSL;
+    hs.stops = {{0, Color(255, 0, 0, 255)}, {1, Color(0, 255, 0, 255)}};
+    Color y = sampleGradient(hs, 0.5f);
+    CHECK(y.r > 200 && y.g > 200 && y.b < 40);
+}
+
+TEST(guides_selection_3d_and_project) {
+    SkinLayout l(false);
+    Camera cam;
+    const int W = 400, H = 400;
+    // plane hit round trip on the front of the body
+    float p[3], sx, sy, s = 0, t = 0;
+    facePoint(l, 2, Face::Front, 0.25f, 0.75f, p);
+    CHECK(projectPoint(cam, W, H, p[0], p[1], p[2], sx, sy));
+    CHECK(facePlaneHit(l, cam, W, H, sx, sy, 2, Face::Front, s, t));
+    CHECK(std::fabs(s - 0.25f) < 1e-3f && std::fabs(t - 0.75f) < 1e-3f);
+    // outside the face the coordinates leave 0..1
+    CHECK(facePlaneHit(l, cam, W, H, sx - 300, sy, 2, Face::Front, s, t));
+    CHECK(s < 0 || s > 1);
+    // the default camera sees the front but not the back of the body
+    CHECK(faceFacesCamera(l, cam, 2, Face::Front));
+    CHECK(!faceFacesCamera(l, cam, 2, Face::Back));
+    // guides and a selection are painted onto the model
+    SkinMap m(l, 64);
+    Image tex = templateSkin(l, 64);
+    Image a(W, H), b(W, H), c(W, H);
+    Render3DOptions o;
+    for (int i = 0; i < kBoxCount; i++) o.boxVisible[i] = l.box(i).layer == SkinLayer::Base;
+    render3D(tex, m, l, cam, o, a);
+    o.guides.push_back({2, (int)Face::Front, true, 0.5f});
+    render3D(tex, m, l, cam, o, b);
+    CHECK(!(a == b));
+    o.guides.clear();
+    std::vector<uint8_t> mask((size_t)64 * 64, 0);
+    IRect fr = m.faceRectPx(2, Face::Front);
+    for (int y = fr.y; y < fr.bottom(); y++)
+        for (int x = fr.x; x < fr.right(); x++) mask[(size_t)y * 64 + x] = 1;
+    o.selection = &mask;
+    render3D(tex, m, l, cam, o, c);
+    CHECK(!(a == c));
+    // guides survive a project round trip
+    Document doc(64, false);
+    doc.guides.push_back({0, (int)Face::Front, true, 0.25f});
+    doc.guides.push_back({0, (int)Face::Front, false, 0.5f});
+    History hist;
+    std::string path = (tmpDir() / "guides.skineditor").string();
+    CHECK(saveProject(path, doc, hist, "test"));
+    std::unique_ptr<Document> back;
+    History h2;
+    CHECK(loadProject(path, back, h2));
+    CHECK(back && back->guides.size() == 2 && !back->guides[1].vertical && std::fabs(back->guides[0].pos - 0.25f) < 1e-5f);
+}
+
+
+TEST(discord_wire_format) {
+    std::string f = discordFrame(kDiscordHandshake, discordHandshakeJson("123456789"));
+    CHECK(f.size() > 8);
+    int op = -1, len = -1;
+    CHECK(discordParseHeader((const uint8_t*)f.data(), op, len));
+    CHECK(op == 0 && (size_t)len == f.size() - 8);
+    Json h = Json::parse(f.substr(8));
+    CHECK(h.integer("v") == 1 && h.str("client_id") == "123456789");
+    PresenceInfo p;
+    p.details = "Editing My Skin.skineditor";
+    p.state = "128x128 | Classic arms";
+    p.startUnix = 1700000000;
+    p.buttonLabel = "SkinEditor on GitHub";
+    p.buttonUrl = "https://github.com/itzzNicholas/skineditor";
+    p.largeText = "SkinEditor";
+    Json a = Json::parse(discordActivityJson(p, 4242, "n1"));
+    CHECK(a.str("cmd") == "SET_ACTIVITY" && a.str("nonce") == "n1");
+    CHECK(a["args"].integer("pid") == 4242);
+    const Json& act = a["args"]["activity"];
+    CHECK(act.str("details") == p.details && act.str("state") == p.state);
+    CHECK((int64_t)act["timestamps"].num("start") == 1700000000);
+    CHECK(act["buttons"].at(0).str("url") == p.buttonUrl);
+    p.clear = true;
+    Json c = Json::parse(discordActivityJson(p, 1, "n2"));
+    CHECK(!c["args"].has("activity"));
+    // text limits: never split a UTF-8 character, never shorter than 2
+    std::string longText(300, 'a');
+    CHECK(discordClampText(longText).size() == 120);
+    std::string accents;
+    for (int i = 0; i < 100; i++) accents += "\xC3\xA8";  // 200 bytes of 'e grave'
+    std::string cut = discordClampText(accents);
+    CHECK(cut.size() <= 120 && cut.size() % 2 == 0);
+    CHECK(discordClampText("a").size() == 2);
+    // garbage headers are refused
+    uint8_t bad[8] = {99, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(!discordParseHeader(bad, op, len));
 }
 
 TEST(i18n) {

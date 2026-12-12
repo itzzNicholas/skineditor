@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/document.h"
+#include "core/gradient.h"
 #include "core/history.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -21,6 +22,7 @@
 #include "gltex.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "platform/discord.h"
 #include "platform/platform.h"
 
 struct GLFWwindow;
@@ -42,6 +44,9 @@ struct Settings {
     bool grid3D = false, borders3D = false, centers3D = false, points3D = false;
     // extra guides in the 2D view (face borders + names = showGuides, pixel grid = showGrid)
     bool centers2D = false, points2D = false;
+    bool userGuides = true;  // show the guides placed with the Guide tool
+    bool discordPresence = true;  // show what I am editing on Discord (only if Discord is running)
+    std::string discordClientId;  // optional override of the built-in Discord application id
     std::vector<std::string> recent;
     std::string lastDir;
     std::string lastExportDir;
@@ -290,6 +295,28 @@ private:
     void render3DNow(int w, int h, bool highQuality);
     void drawBrushFootprint3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph, int tx, int ty, float fx, float fy, ImU32 col);
     void swapMainView();
+    void drawFaceLine3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph, int box, int face, bool vertical, float frac, ImU32 col, float width);
+    void drawSelectionPreview3D();
+
+    // ---- gradient + guide tools, selection in 3D (app_tools2.cpp)
+    void updateGradient();
+    void cancelGradient(bool restore = true);
+    void commitGradient();
+    void drawGradientWindow();
+    void drawGradientBar(float width);
+    void drawGradientAxis2D(ImDrawList* dl, const ImVec2& origin);
+    void setGradientAxis(float x0, float y0, float x1, float y1, bool finish);
+    void addGuide(int box, int face, bool vertical, float frac);
+    void addGuidesAt(int box, int face, float lu, float lv);
+    void removeGuideNear(int box, int face, float lu, float lv, float tolerance);
+    float snapGuide(float u) const;
+    void guideTemplate(int which);
+    int hitGuide2D(const ImVec2& origin, const ImVec2& mouse) const;
+    void drawGuides2D(ImDrawList* dl, const ImVec2& origin, bool hovered);
+    void guideInput2D(const ImVec2& origin, bool hovered, const ImVec2& texel);
+    std::string guideReadout(int box, int face, float lu, float lv) const;
+    std::vector<RenderGuide> renderGuides() const;
+    void buildSelectionMask();
     bool drawSwapButton(const ImVec2& pos, const ImVec2& size, bool bottom = false);
 
     // ---- dialogs (app_dialogs.cpp)
@@ -320,6 +347,10 @@ private:
     void checkForUpdates(bool manual);
     void startDownload();
     void applyPendingUpdate(bool relaunch);
+
+    // ---- Discord Rich Presence (app_discord.cpp)
+    void updateDiscord();
+    std::string discordId() const;
 
     // ---- state
     GLFWwindow* window_ = nullptr;
@@ -388,6 +419,33 @@ private:
     bool strokeFrom3D_ = false;
     int stroke3DBox_ = -1, stroke3DFace_ = -1;
     Color strokeColor_;
+
+    // gradient tool
+    GradientParams grad_;
+    bool gradInit_ = false, gradDirty_ = false, gradSession_ = false, gradCommitting_ = false, gradAxisDrag_ = false;
+    Image gradBase_;
+    std::unique_ptr<EditCapture> gradCap_;
+    int gradPart_ = 0;
+    std::vector<IRect> gradSel_;
+    IRect gradLast_;
+    int gradStop_ = 0, gradDragStop_ = -1;
+    int gradAxisBox_ = -1, gradAxisFace_ = -1;
+    ImVec2 mainViewPos_, mainViewSize_;
+
+    // guide tool
+    int guideDir_ = 0;       // 0 vertical, 1 horizontal, 2 both
+    bool guideSym_ = true;   // vertical guides also appear mirrored around the face center
+    int guideSnap_ = 2;      // 0 pixel edges, 1 pixel centers, 2 both
+    int guideDrag_ = -1, guideDragPartner_ = -1;
+
+    // selection made in the 3D view
+    bool sel3dActive_ = false, sel3dMoved_ = false, sel3dAdd_ = false, selBgClick_ = false;
+    int sel3dBox_ = -1, sel3dFace_ = -1;
+    ImVec2 sel3dStart_, sel3dPress_;
+    IRect sel3dPreview_;
+    std::vector<IRect> lastSel3d_;
+    std::vector<uint8_t> selMask_;
+    bool selMaskOn_ = false;
 
     // 3D
     Camera cam_;
@@ -464,6 +522,9 @@ private:
     friend void dropCallback(GLFWwindow*, int, const char**);
     friend void closeCallback(GLFWwindow*);
 
+    std::unique_ptr<DiscordPresence> discord_;
+    double discordNext_ = 0;
+    int64_t docStartUnix_ = 0;
     UpdateState upd_;
     bool pendingStartDownload_ = false, pendingApply_ = false;
     double lastSaveToast_ = 0;

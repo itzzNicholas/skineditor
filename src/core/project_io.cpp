@@ -241,6 +241,16 @@ bool saveProject(const std::string& path, const Document& doc, const History& hi
     view.set("body", bv);
     view.set("activeLayer", (int)doc.view.activeLayer);
     h.set("view", view);
+    Json gl = Json::array();
+    for (auto& g : doc.guides) {
+        Json o = Json::object();
+        o.set("box", g.box);
+        o.set("face", g.face);
+        o.set("v", g.vertical);
+        o.set("pos", (double)g.pos);
+        gl.push(o);
+    }
+    h.set("guides", gl);
 
     const History::State& st = hist.state();
     Json hj = Json::object();
@@ -354,6 +364,14 @@ bool loadProject(const std::string& path, std::unique_ptr<Document>& out, Histor
     for (int i = 0; i < 2; i++) doc->view.layerVisible[i] = v["layers"].at(i).asBool(true);
     for (int i = 0; i < kBodyPartCount; i++) doc->view.bodyVisible[i] = v["body"].at(i).asBool(true);
     doc->view.activeLayer = v.integer("activeLayer") == 1 ? SkinLayer::Outer : SkinLayer::Base;
+    for (auto& o : h["guides"].items()) {
+        Guide g;
+        g.box = o.integer("box");
+        g.face = o.integer("face");
+        g.vertical = o.boolean("v", true);
+        g.pos = (float)o.num("pos", 0.5);
+        if (g.box >= 0 && g.box < kBoxCount && g.face >= 0 && g.face < kFaceCount && g.pos >= 0 && g.pos <= 1) doc->guides.push_back(g);
+    }
 
     History::State st;
     const Json& hj = h["history"];

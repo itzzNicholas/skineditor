@@ -50,6 +50,14 @@ struct ViewState {
     }
 };
 
+// A helper line the user placed on a face (Guide tool). Not part of the pixels or of the undo history.
+struct Guide {
+    int box = 0;
+    int face = 0;
+    bool vertical = true;  // vertical line (x position) or horizontal line (y position)
+    float pos = 0.5f;      // 0..1 across the face, so it survives a resolution change
+};
+
 class Document {
 public:
     explicit Document(int res = 64, bool slim = false);
@@ -62,6 +70,7 @@ public:
     bool smartEnabled = false;
     float smartStrength = 0.5f;
     ViewState view;
+    std::vector<Guide> guides;
 
     int res() const { return res_; }
     bool slim() const { return layout_.slim(); }

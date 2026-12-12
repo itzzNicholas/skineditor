@@ -670,6 +670,9 @@ void App::drawWelcome() {
             {"Parts (layers)", "Create hair, eyes, clothes... as separate parts, reorder them, change opacity and blend mode, like layers in Paint.NET."},
             {"Smart Parts", "Put the eyes under the hair: the hair keeps its color but hints at the eyes below, as if it were hiding them."},
             {"Custom Presets", "Select areas, right-click > Create Preset. Later right-click > Load Preset puts it back in the same place, resized if needed, without replacing anything."},
+            {"Gradient zones", "Select a zone (in 2D or directly on the 3D model), then pick Gradient: colors, angle, shape, bands and more, previewed live on the model. It can even run continuously across the whole body."},
+            {"Guides for perfect faces", "The Guide tool draws mirrored guide lines on any face, with ready-made templates for eyes, so both eyes always line up instead of ending up crooked."},
+            {"Select on the 3D model", "With the Select tool, drag a rectangle on any face of the 3D model, or click a face to select all of it."},
             {"Dual Mode", "Draw on one side and the same strokes appear mirrored on the other side of the model (left <-> right)."},
             {"Precision", "Hold Shift with Pencil or Brush: your wobbly line becomes perfectly straight from where you started."},
             {"Paste or drop an image", "Paste or drag any picture, choose the area you like, then place and resize it on the skin as a new part."},
@@ -754,6 +757,25 @@ void App::drawPreferences() {
         ImGui::Checkbox(trId("Show the features window at startup", "pwl"), &cfg_.showWelcome);
         ImGui::Checkbox(trId("Pixel grid", "pgr"), &cfg_.showGrid);
         ImGui::Checkbox(trId("Face guides", "pgu"), &cfg_.showGuides);
+        ImGui::Spacing();
+        ImGui::Checkbox(trId("Show what I am editing on Discord (Rich Presence)", "pdc"), &cfg_.discordPresence);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr("Shows the name of the file, the time spent and a link to the app on your Discord profile. Only while Discord is running on this computer."));
+        if (cfg_.discordPresence) {
+            static char idBuf[40];
+            static bool idInit = false;
+            if (!idInit) {
+                std::snprintf(idBuf, sizeof idBuf, "%s", cfg_.discordClientId.c_str());
+                idInit = true;
+            }
+            ImGui::SetNextItemWidth(S(220));
+            if (ImGui::InputTextWithHint(trId("Discord application ID", "pdid"), discordId().c_str(), idBuf, sizeof idBuf, ImGuiInputTextFlags_CharsDecimal))
+                cfg_.discordClientId = idBuf;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", tr("Optional. Leave empty to use the one built into the app. Create your own at discord.com/developers."));
+            ImGui::TextDisabled("%s", discordId().empty() ? tr("No Discord application ID set: the presence is off.")
+                                                         : (discord_ && discord_->connected() ? tr("Connected to Discord.") : tr("Waiting for Discord...")));
+        }
         ImGui::Spacing();
         ImGui::TextDisabled("%s: %s", tr("Settings folder"), platform::dataDir().c_str());
         if (ImGui::SmallButton(tr("Open settings folder"))) platform::openFolder(platform::dataDir());

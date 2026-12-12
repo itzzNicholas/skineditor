@@ -1,5 +1,7 @@
 // CPU ray-cast renderer + picking for the player model (no GPU needed; fully testable).
 #pragma once
+#include <cstdint>
+#include <vector>
 #include "image.h"
 #include "skin_layout.h"
 
@@ -22,6 +24,14 @@ struct Hit {
     float t = 0;
 };
 
+// A guide line drawn on one face of the model (pos = 0..1 across the face).
+struct RenderGuide {
+    int box = 0;
+    int face = 0;
+    bool vertical = true;
+    float pos = 0.5f;
+};
+
 struct Render3DOptions {
     bool boxVisible[kBoxCount];
     bool floorShadow = true;
@@ -32,6 +42,8 @@ struct Render3DOptions {
     bool centerLines = false;  // vertical + horizontal centre line of every face
     bool centerPoints = false; // centre dot of every face
     int ssaa = 1;              // 1 = fast, 2 = 2x2 supersampling (smooth edges)
+    std::vector<RenderGuide> guides;                 // the user's own guides (Guide tool)
+    const std::vector<uint8_t>* selection = nullptr; // res*res mask of the selected texels (Select tool)
     Render3DOptions() {
         for (bool& b : boxVisible) b = true;
     }
@@ -51,6 +63,15 @@ bool projectPoint(const Camera& cam, int w, int h, float x, float y, float z, fl
 void facePoint(const SkinLayout& layout, int box, Face face, float s, float t, float out[3]);
 // Slides the camera target in the screen plane (dxPx/dyPx = mouse movement in pixels).
 void panCamera(Camera& cam, float dxPx, float dyPx, int viewH);
+
+// Position of the camera in model space.
+void cameraEye(const Camera& cam, float out[3]);
+// Where the ray through screen pixel (px,py) meets the plane of a face: face-local (s,t) in 0..1
+// *without clamping* (values outside 0..1 mean outside the face). False if the ray misses the plane.
+bool facePlaneHit(const SkinLayout& layout, const Camera& cam, int w, int h, float px, float py, int box,
+                  Face face, float& s, float& t);
+// True when the face is turned towards the camera.
+bool faceFacesCamera(const SkinLayout& layout, const Camera& cam, int box, Face face);
 
 void cameraPreset(Camera& cam, int preset);  // 0 front, 1 back, 2 right, 3 left, 4 top, 5 default
 

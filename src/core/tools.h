@@ -6,8 +6,8 @@
 
 namespace sk {
 
-enum class Tool : int { Pencil = 0, Brush, Bucket, Eraser, Line, Picker, Select, Move };
-constexpr int kToolCount = 8;
+enum class Tool : int { Pencil = 0, Brush, Bucket, Eraser, Line, Picker, Select, Move, Gradient, Guide };
+constexpr int kToolCount = 10;
 
 struct StrokeParams {
     Tool tool = Tool::Brush;

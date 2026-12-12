@@ -414,6 +414,8 @@ void App::render3DNow(int w, int h, bool highQuality) {
     opt.centerLines = cfg_.centers3D;
     opt.centerPoints = cfg_.points3D;
     opt.ssaa = highQuality ? 2 : 1;
+    opt.guides = renderGuides();
+    if (selMaskOn_ && !lastSel3d_.empty()) opt.selection = &selMask_;
     doc_->visibleBoxes(opt.boxVisible);
     render3D(doc_->composite(), doc_->map(), doc_->layout(), cam_, opt, img3d_);
     tex3d_.upload(img3d_);
@@ -465,6 +467,15 @@ void App::drawBrushFootprint3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph
     }
 }
 
+void App::drawFaceLine3D(ImDrawList* dl, const ImVec2& pos, int pw, int ph, int box, int face, bool vertical, float frac, ImU32 col, float width) {
+    float a[3], b[3], ax, ay, bx, by;
+    facePoint(doc_->layout(), box, (Face)face, vertical ? frac : 0.0f, vertical ? 0.0f : frac, a);
+    facePoint(doc_->layout(), box, (Face)face, vertical ? frac : 1.0f, vertical ? 1.0f : frac, b);
+    if (!projectPoint(cam_, pw, ph, a[0], a[1], a[2], ax, ay) || !projectPoint(cam_, pw, ph, b[0], b[1], b[2], bx, by)) return;
+    dl->AddLine(ImVec2(pos.x + ax, pos.y + ay), ImVec2(pos.x + bx, pos.y + by), IM_COL32(0, 0, 0, 170), width + 1.5f);
+    dl->AddLine(ImVec2(pos.x + ax, pos.y + ay), ImVec2(pos.x + bx, pos.y + by), col, width);
+}
+
 void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
     ImGuiIO& io = ImGui::GetIO();
     const bool big = cfg_.mainView3D;
@@ -483,6 +494,7 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
 
     // Render: fast (scaled down, no supersampling) while the user is moving the camera or painting,
     // crisp (2x2 supersampling) as soon as things are still.
+    buildSelectionMask();
     const bool interacting = orbit_ || pan3D_ || (stroke_ && strokeFrom3D_);
     const bool hq = !interacting && (double)pw * ph < 2.4e6;
     const float scale = interacting ? (big ? 0.55f : 0.8f) : 1.0f;
@@ -557,6 +569,17 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
             hover3dValid_ = true;
         }
     }
+    // what the Select / Gradient / Guide tools act on: the face of the layer you are editing (like painting does), or else any visible face
+    Hit selHit;
+    bool selHitValid = false;
+    if (hovered && !float_.active && !orbit_ && !pan3D_ && (tool_ == Tool::Select || tool_ == Tool::Gradient || tool_ == Tool::Guide)) {
+        selHitValid = pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, ed, nullptr, selHit) ||
+                      pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, vis, nullptr, selHit);
+        if (selHitValid) {
+            hover3d_ = selHit;
+            hover3dValid_ = true;
+        }
+    }
     if (hovered && io.MouseWheel != 0 && !io.KeyCtrl) {
         cam_.dist = std::min(260.0f, std::max(14.0f, cam_.dist * std::pow(0.9f, io.MouseWheel)));
         dirty3d_ = true;
@@ -578,6 +601,40 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
             } else {
                 orbit_ = true;  // dragging the background rotates the model
             }
+        } else if (tool_ == Tool::Select) {
+            if (selHitValid) {
+                sel3dActive_ = true;
+                sel3dMoved_ = false;
+                sel3dAdd_ = io.KeyShift;
+                sel3dBox_ = selHit.box;
+                sel3dFace_ = (int)selHit.face;
+                sel3dPress_ = io.MousePos;
+                sel3dStart_ = ImVec2(selHit.fx, selHit.fy);
+                sel3dPreview_ = IRect();
+            } else {
+                orbit_ = true;  // empty space: rotate; a plain click there deselects
+                selBgClick_ = true;
+                sel3dPress_ = io.MousePos;
+            }
+        } else if (tool_ == Tool::Gradient) {
+            if (selHitValid && !sel_.empty() && grad_.span != GradSpan::Model) {
+                gradAxisDrag_ = true;
+                gradAxisBox_ = selHit.box;
+                gradAxisFace_ = (int)selHit.face;
+                sel3dPress_ = io.MousePos;
+                setGradientAxis(selHit.fx, selHit.fy, selHit.fx, selHit.fy, false);
+                grad_.useAxis = false;
+            } else {
+                orbit_ = true;
+            }
+        } else if (tool_ == Tool::Guide) {
+            if (selHitValid) {
+                IRect fr = doc_->map().faceRectPx(selHit.box, selHit.face);
+                if (io.KeyCtrl) removeGuideNear(selHit.box, (int)selHit.face, selHit.fx - fr.x, selHit.fy - fr.y, 0.8f);
+                else addGuidesAt(selHit.box, (int)selHit.face, selHit.fx - fr.x, selHit.fy - fr.y);
+            } else {
+                orbit_ = true;
+            }
         } else if (tool_ == Tool::Picker) {
             if (pick3D(doc_->map(), doc_->layout(), cam_, pw, ph, local.x, local.y, vis, &doc_->composite(), h)) {
                 Color c = pickAt(h.tx, h.ty);
@@ -595,7 +652,57 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         } else {
             orbit_ = false;
+            if (selBgClick_) {
+                ImVec2 d(io.MousePos.x - sel3dPress_.x, io.MousePos.y - sel3dPress_.y);
+                if (d.x * d.x + d.y * d.y < S(4) * S(4)) sel_.clear();
+            }
+            selBgClick_ = false;
             dirty3d_ = true;  // re-render in full quality
+        }
+    }
+    // rectangle selection on one face of the model
+    if (sel3dActive_) {
+        const Face f = (Face)sel3dFace_;
+        IRect fr = doc_->map().faceRectPx(sel3dBox_, f);
+        float s = 0.5f, t = 0.5f;
+        bool ok = facePlaneHit(doc_->layout(), cam_, pw, ph, local.x, local.y, sel3dBox_, f, s, t);
+        if (!ok) {
+            s = (sel3dStart_.x - fr.x) / std::max(1, fr.w);
+            t = (sel3dStart_.y - fr.y) / std::max(1, fr.h);
+        }
+        s = std::min(1.0f, std::max(0.0f, s));
+        t = std::min(1.0f, std::max(0.0f, t));
+        const float cx = fr.x + s * fr.w, cy = fr.y + t * fr.h;
+        ImVec2 d(io.MousePos.x - sel3dPress_.x, io.MousePos.y - sel3dPress_.y);
+        if (d.x * d.x + d.y * d.y > S(4) * S(4)) sel3dMoved_ = true;
+        int x0 = (int)std::floor(std::min(sel3dStart_.x, cx)), y0 = (int)std::floor(std::min(sel3dStart_.y, cy));
+        int x1 = (int)std::ceil(std::max(sel3dStart_.x, cx)), y1 = (int)std::ceil(std::max(sel3dStart_.y, cy));
+        if (x1 <= x0) x1 = x0 + 1;
+        if (y1 <= y0) y1 = y0 + 1;
+        IRect rect = IRect(x0, y0, x1 - x0, y1 - y0).intersect(fr);
+        IRect result = sel3dMoved_ ? rect : fr;  // a plain click selects the whole face
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            sel3dPreview_ = result;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        } else {
+            if (!sel3dAdd_) sel_.clear();
+            if (!result.empty()) sel_.push_back(result);
+            sel3dActive_ = false;
+            sel3dPreview_ = IRect();
+        }
+    }
+    // gradient line drawn on a face of the model
+    if (gradAxisDrag_ && gradAxisBox_ >= 0) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            IRect fr = doc_->map().faceRectPx(gradAxisBox_, (Face)gradAxisFace_);
+            float s, t;
+            if (facePlaneHit(doc_->layout(), cam_, pw, ph, local.x, local.y, gradAxisBox_, (Face)gradAxisFace_, s, t)) {
+                ImVec2 d(io.MousePos.x - sel3dPress_.x, io.MousePos.y - sel3dPress_.y);
+                if (d.x * d.x + d.y * d.y > S(3) * S(3) || grad_.useAxis) setGradientAxis(grad_.ax0, grad_.ay0, fr.x + s * fr.w, fr.y + t * fr.h, false);
+            }
+        } else {
+            gradAxisDrag_ = false;
+            setGradientAxis(grad_.ax0, grad_.ay0, grad_.ax1, grad_.ay1, true);
         }
     }
     if (pan3D_) {
@@ -632,6 +739,37 @@ void App::drawView3D(const ImVec2& pos, const ImVec2& size) {
                 cameraPreset(cam_, i);
                 dirty3d_ = true;
             }
+    }
+
+    // ---- the Guide tool: where a click would put the lines, and how far they are from the edges
+    if (tool_ == Tool::Guide && selHitValid && !orbit_ && !pan3D_) {
+        IRect fr = doc_->map().faceRectPx(selHit.box, selHit.face);
+        const float lu = selHit.fx - fr.x, lv = selHit.fy - fr.y;
+        float u = snapGuide(std::min(std::max(lu, 0.0f), (float)fr.w)), v = snapGuide(std::min(std::max(lv, 0.0f), (float)fr.h));
+        const ImU32 pc = IM_COL32(255, 205, 100, 235);
+        const int fc = (int)selHit.face;
+        if (guideDir_ == 0 || guideDir_ == 2) {
+            drawFaceLine3D(dl, pos, pw, ph, selHit.box, fc, true, u / fr.w, pc, 2.0f);
+            if (guideSym_ && std::fabs(u - fr.w * 0.5f) > 1e-3f) drawFaceLine3D(dl, pos, pw, ph, selHit.box, fc, true, 1.0f - u / fr.w, pc, 2.0f);
+        }
+        if (guideDir_ == 1 || guideDir_ == 2) drawFaceLine3D(dl, pos, pw, ph, selHit.box, fc, false, v / fr.h, pc, 2.0f);
+        ImGui::SetTooltip("%s", guideReadout(selHit.box, fc, lu, lv).c_str());
+    }
+    // gradient line
+    const int axBox = doc_->map().boxAt((int)std::floor(grad_.ax0), (int)std::floor(grad_.ay0));
+    const int axFace = doc_->map().faceAt((int)std::floor(grad_.ax0), (int)std::floor(grad_.ay0));
+    if (tool_ == Tool::Gradient && gradSession_ && grad_.useAxis && grad_.span != GradSpan::Model && axBox >= 0 && axFace >= 0 &&
+        faceFacesCamera(doc_->layout(), cam_, axBox, (Face)axFace)) {
+        IRect fr = doc_->map().faceRectPx(axBox, (Face)axFace);
+        float a[3], b[3], sx0, sy0, sx1, sy1;
+        facePoint(doc_->layout(), axBox, (Face)axFace, (grad_.ax0 - fr.x) / fr.w, (grad_.ay0 - fr.y) / fr.h, a);
+        facePoint(doc_->layout(), axBox, (Face)axFace, (grad_.ax1 - fr.x) / fr.w, (grad_.ay1 - fr.y) / fr.h, b);
+        if (projectPoint(cam_, pw, ph, a[0], a[1], a[2], sx0, sy0) && projectPoint(cam_, pw, ph, b[0], b[1], b[2], sx1, sy1)) {
+            dl->AddLine(ImVec2(pos.x + sx0, pos.y + sy0), ImVec2(pos.x + sx1, pos.y + sy1), IM_COL32(0, 0, 0, 200), 4.0f);
+            dl->AddLine(ImVec2(pos.x + sx0, pos.y + sy0), ImVec2(pos.x + sx1, pos.y + sy1), IM_COL32(255, 255, 255, 240), 2.0f);
+            dl->AddCircleFilled(ImVec2(pos.x + sx0, pos.y + sy0), S(5), IM_COL32(255, 255, 255, 255));
+            dl->AddCircleFilled(ImVec2(pos.x + sx1, pos.y + sy1), S(5), IM_COL32(60, 200, 150, 255));
+        }
     }
 
     // ---- brush footprint on the model (what you see is where the paint lands)

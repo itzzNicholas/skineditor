@@ -171,6 +171,41 @@ void facePoint(const SkinLayout& layout, int box, Face f, float s, float t, floa
     out[0] = p.x; out[1] = p.y; out[2] = p.z;
 }
 
+void cameraEye(const Camera& cam, float out[3]) {
+    Basis b = makeBasis(cam, 16, 16);
+    out[0] = b.eye.x; out[1] = b.eye.y; out[2] = b.eye.z;
+}
+
+bool facePlaneHit(const SkinLayout& layout, const Camera& cam, int w, int h, float px, float py, int box,
+                  Face face, float& s, float& t) {
+    float a[3], b[3], c[3];
+    facePoint(layout, box, face, 0, 0, a);
+    facePoint(layout, box, face, 1, 0, b);
+    facePoint(layout, box, face, 0, 1, c);
+    V3 p00{a[0], a[1], a[2]}, e1 = V3{b[0], b[1], b[2]} - p00, e2 = V3{c[0], c[1], c[2]} - p00;
+    V3 n = cross(e1, e2);
+    Basis bs = makeBasis(cam, w, h);
+    V3 d = rayDir(bs, w, h, px, py);
+    float den = dot(n, d);
+    if (std::fabs(den) < 1e-9f) return false;
+    float tt = dot(n, p00 - bs.eye) / den;
+    if (tt <= 0) return false;
+    V3 x = bs.eye + d * tt - p00;
+    s = dot(x, e1) / dot(e1, e1);
+    t = dot(x, e2) / dot(e2, e2);
+    return true;
+}
+
+bool faceFacesCamera(const SkinLayout& layout, const Camera& cam, int box, Face face) {
+    const BoxDef& bd = layout.box(box);
+    float c[3];
+    facePoint(layout, box, face, 0.5f, 0.5f, c);
+    V3 centre{0.5f * (bd.mn[0] + bd.mx[0]), 0.5f * (bd.mn[1] + bd.mx[1]), 0.5f * (bd.mn[2] + bd.mx[2])};
+    V3 nrm = V3{c[0], c[1], c[2]} - centre;
+    Basis bs = makeBasis(cam, 16, 16);
+    return dot(nrm, bs.eye - V3{c[0], c[1], c[2]}) > 0;
+}
+
 void panCamera(Camera& cam, float dxPx, float dyPx, int viewH) {
     Basis b = makeBasis(cam, 16, 16);
     float k = 2.0f * b.tanH * cam.dist / (float)std::max(1, viewH);
@@ -191,7 +226,7 @@ void render3D(const Image& tex, const SkinMap& map, const SkinLayout& layout, co
 
     const float pxAngle = 2.0f * bs.tanH / (float)H;  // world size of one screen pixel per unit of distance
     const int ss = std::max(1, std::min(3, opt.ssaa));
-    const bool anyGuide = opt.grid || opt.faceBorders || opt.centerLines || opt.centerPoints;
+    const bool anyGuide = opt.grid || opt.faceBorders || opt.centerLines || opt.centerPoints || !opt.guides.empty() || opt.selection;
 
     // Colours drawn on top of a texel by the guides (returns true if the colour was changed).
     auto guideColor = [&](const BoxHit& bh, const Hit& th, Color& c) {
@@ -233,6 +268,22 @@ void render3D(const Image& tex, const SkinMap& map, const SkinLayout& layout, co
             float dx = (lx - fr.w * 0.5f) / fu, dy = (ly - fr.h * 0.5f) / fv;
             float d2 = dx * dx + dy * dy;
             if (d2 < 5.0f * 5.0f) mix(255, 230, 60, d2 < 3.4f * 3.4f ? 1.0f : 0.8f);
+        }
+        for (const RenderGuide& g : opt.guides) {
+            if (g.box != bh.box || g.face != (int)bh.face) continue;
+            if (g.vertical ? std::fabs(lx - g.pos * fr.w) < fu * 0.7f : std::fabs(ly - g.pos * fr.h) < fv * 0.7f) mix(255, 170, 40, 0.95f);
+        }
+        if (opt.selection && (int)opt.selection->size() == map.res() * map.res()) {
+            const int R = map.res();
+            const std::vector<uint8_t>& sm = *opt.selection;
+            auto sel = [&](int x, int y) { return x >= 0 && y >= 0 && x < R && y < R && sm[(size_t)y * R + x]; };
+            if (sel(th.tx, th.ty)) {
+                mix(90, 170, 255, 0.30f);
+                float fxp = th.fx - th.tx, fyp = th.fy - th.ty;  // position inside the texel
+                bool edge = (!sel(th.tx - 1, th.ty) && fxp < fu * 0.9f) || (!sel(th.tx + 1, th.ty) && 1 - fxp < fu * 0.9f) ||
+                            (!sel(th.tx, th.ty - 1) && fyp < fv * 0.9f) || (!sel(th.tx, th.ty + 1) && 1 - fyp < fv * 0.9f);
+                if (edge) mix(255, 255, 255, 0.85f);
+            }
         }
     };
 

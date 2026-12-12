@@ -9,8 +9,8 @@ namespace fs = std::filesystem;
 
 namespace sk {
 
-static const char* kToolNames[kToolCount] = {"Pencil", "Brush", "Bucket", "Eraser", "Line", "Picker", "Select", "Move"};
-static const char* kToolKeys[kToolCount] = {"P", "B", "G", "E", "L", "I", "S", "V"};
+static const char* kToolNames[kToolCount] = {"Pencil", "Brush", "Bucket", "Eraser", "Line", "Picker", "Select", "Move", "Gradient", "Guide"};
+static const char* kToolKeys[kToolCount] = {"P", "B", "G", "E", "L", "I", "S", "V", "H", "U"};
 static const char* kToolHelp[kToolCount] = {
     "Draws single pixels. Hold Shift for perfectly straight lines. Hold Ctrl to erase.",
     "Soft round brush like Paint.NET: great for details such as eyes. Shift = straight line, Ctrl = erase.",
@@ -20,6 +20,8 @@ static const char* kToolHelp[kToolCount] = {
     "Picks a color from the skin (Alt+click works with any tool).",
     "Drag to select a rectangle. Shift adds another one. Right-click for presets.",
     "Moves the active part, or the selected area of it.",
+    "Turns the selected area into a gradient. Select a zone first (in 2D or on the 3D model), then adjust colors, angle, shape and more.",
+    "Places guide lines on a face, mirrored around its center: perfect for putting eyes and other features exactly where you want them.",
 };
 
 void App::setAnchor(const char* name, ImVec2 a, ImVec2 b) { anchors_[name] = ImRect(a, b); }
@@ -78,6 +80,21 @@ void App::drawToolIcon(ImDrawList* dl, Tool t, ImVec2 c, float s, ImU32 col) {
             dl->AddRectFilled(P(10, 10), P(14, 14), col);
             break;
         }
+        case Tool::Gradient: {
+            dl->AddRectFilledMultiColor(P(3.5f, 4.5f), P(20.5f, 19.5f), IM_COL32(255, 200, 80, 255), IM_COL32(230, 80, 170, 255),
+                                        IM_COL32(60, 90, 230, 255), IM_COL32(90, 220, 200, 255));
+            dl->AddRect(P(3.5f, 4.5f), P(20.5f, 19.5f), col, 0, 0, 1.2f);
+            break;
+        }
+        case Tool::Guide: {
+            const ImU32 am = IM_COL32(255, 175, 50, 255);
+            dl->AddLine(P(8, 2.5f), P(8, 21.5f), am, th * 0.9f);
+            dl->AddLine(P(16, 2.5f), P(16, 21.5f), am, th * 0.9f);
+            dl->AddLine(P(2.5f, 12), P(21.5f, 12), col, th * 0.9f);
+            dl->AddCircleFilled(P(8, 12), s * 0.07f, col);
+            dl->AddCircleFilled(P(16, 12), s * 0.07f, col);
+            break;
+        }
         case Tool::Move: {
             dl->AddLine(P(12, 3.5), P(12, 20.5), col, th);
             dl->AddLine(P(3.5, 12), P(20.5, 12), col, th);
@@ -123,7 +140,7 @@ void App::drawToolPanel() {
         }
         ImGui::PopID();
     }
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 2 * (bh + gap) + S(2)));
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + ((kToolCount + 3) / 4) * (bh + gap) + S(2)));
     ImGui::Checkbox(trId("Dual Mode", "dual"), &dualMode_);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", tr("Mirrors everything you draw to the other side of the model (left <-> right). Key: D"));
@@ -203,6 +220,61 @@ void App::drawOptionsBar() {
         case Tool::Move:
             ImGui::TextDisabled("%s", tr("Drag to move the active part (or the selection). Arrow keys nudge by 1 pixel."));
             break;
+        case Tool::Gradient:
+            if (sel_.empty()) {
+                ImGui::TextDisabled("%s", tr("Select a zone first (Select tool, in 2D or on the 3D model), then come back here."));
+                ImGui::SameLine();
+                if (ImGui::SmallButton(trId("Select everything", "gsa"))) opSelectAll();
+            } else if (gradSession_) {
+                if (ImGui::Button(trId("Apply gradient", "gapp"))) commitGradient();
+                ImGui::SameLine();
+                if (ImGui::Button(trId("Cancel", "gcan"))) {
+                    cancelGradient();
+                    tool_ = Tool::Select;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", tr("Enter = apply, Esc = cancel. Drag on the skin or the model to draw the gradient line."));
+            } else {
+                ImGui::TextDisabled("%s", tr("Change any setting in the Gradient window to preview it on the selected zone."));
+            }
+            break;
+        case Tool::Guide: {
+            ImGui::RadioButton(trId("Vertical", "gdv"), &guideDir_, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton(trId("Horizontal", "gdh"), &guideDir_, 1);
+            ImGui::SameLine();
+            ImGui::RadioButton(trId("Both", "gdb"), &guideDir_, 2);
+            ImGui::SameLine();
+            ImGui::Checkbox(trId("Mirrored", "gsym"), &guideSym_);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Vertical guides also appear on the opposite side of the face center, so both eyes line up."));
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(S(108));
+            {
+                const char* snaps[] = {tr("Pixel edges"), tr("Pixel centers"), tr("Both")};
+                ImGui::Combo(trId("Snap", "gsnap"), &guideSnap_, snaps, 3);
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(S(120));
+            if (ImGui::BeginCombo("##gtpl", tr("Templates..."))) {
+                const char* tpls[] = {"Eyes 2x1 (classic)", "Eyes 2x2", "Eyes 1x2 (close together)", "Eyes + mouth (classic)", "Center cross"};
+                for (int i = 0; i < 5; i++)
+                    if (ImGui::Selectable(tr(tpls[i]))) guideTemplate(i);
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox(trId("Show", "gshow"), &cfg_.userGuides)) {
+                dirty3d_ = true;
+                saveSettings();
+            }
+            if (!doc_->guides.empty()) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(trId("Clear guides", "gclr"))) {
+                    doc_->guides.clear();
+                    dirty3d_ = true;
+                }
+            }
+            break;
+        }
     }
 }
 
@@ -315,6 +387,10 @@ void App::drawMenuBar() {
         ImGui::MenuItem(tr("Face Guides"), nullptr, &cfg_.showGuides);
         ImGui::MenuItem(tr("Center lines"), nullptr, &cfg_.centers2D);
         ImGui::MenuItem(tr("Center points"), nullptr, &cfg_.points2D);
+        if (ImGui::MenuItem(tr("My guides (Guide tool)"), nullptr, &cfg_.userGuides)) {
+            dirty3d_ = true;
+            saveSettings();
+        }
         ImGui::Separator();
         if (ImGui::BeginMenu(tr("3D Camera"))) {
             const char* names[] = {"Front", "Back", "Right", "Left", "Top", "Default"};

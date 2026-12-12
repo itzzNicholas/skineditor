@@ -1,5 +1,7 @@
 #include "app.h"
 
+#include <ctime>
+
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -72,6 +74,9 @@ void App::loadSettings() {
     cfg_.showGuides = j.boolean("showGuides", true);
     cfg_.dualMode = j.boolean("dualMode", false);
     cfg_.roads = j.boolean("roads", false);
+    cfg_.userGuides = j.boolean("userGuides", true);
+    cfg_.discordPresence = j.boolean("discordPresence", true);
+    cfg_.discordClientId = j.str("discordClientId", "");
     cfg_.mainView3D = j.boolean("mainView3D", true);
     cfg_.grid3D = j.boolean("grid3D", false);
     cfg_.borders3D = j.boolean("borders3D", false);
@@ -111,6 +116,9 @@ void App::saveSettings() {
     j.set("showGuides", cfg_.showGuides);
     j.set("dualMode", cfg_.dualMode);
     j.set("roads", cfg_.roads);
+    j.set("userGuides", cfg_.userGuides);
+    j.set("discordPresence", cfg_.discordPresence);
+    j.set("discordClientId", cfg_.discordClientId);
     j.set("mainView3D", cfg_.mainView3D);
     j.set("grid3D", cfg_.grid3D);
     j.set("borders3D", cfg_.borders3D);
@@ -304,6 +312,7 @@ int App::run(int argc, char** argv) {
     if (cfg_.showWelcome) showWelcome_ = true;
     else if (!cfg_.tutorialDone) startTutorial();
     if (cfg_.checkUpdates) checkForUpdates(false);
+    if (screenshotPath_.empty()) discord_ = std::make_unique<DiscordPresence>();
 
     while (!glfwWindowShouldClose(window_)) {
         glfwPollEvents();
@@ -352,6 +361,8 @@ void App::frame() {
     handleDrops();
     applyShortcuts();
     syncDocument();
+    updateGradient();
+    updateDiscord();
 
     drawMenuBar();
 
@@ -362,7 +373,7 @@ void App::frame() {
     const float bodyH = ws.y - statusH;
 
     // left column: tools + colors
-    const float toolsH = S(188);
+    const float toolsH = S(254);
     {
         ImGui::SetNextWindowPos(wp);
         ImGui::SetNextWindowSize(ImVec2(leftW, toolsH));
@@ -392,6 +403,8 @@ void App::frame() {
     }
     // The big view (3D model by default) in the middle, the other one as a small view on top of the right column.
     const ImVec2 mainPos(wp.x + leftW, wp.y + optH), mainSize(ws.x - leftW - rightW, bodyH - optH);
+    mainViewPos_ = mainPos;
+    mainViewSize_ = mainSize;
     const float miniH = std::min(rightW, bodyH * 0.44f);
     const ImVec2 miniPos(wp.x + ws.x - rightW, wp.y), miniSize(rightW, miniH);
     if (cfg_.mainView3D) {
@@ -416,6 +429,7 @@ void App::frame() {
     }
 
     drawHistoryWindow();
+    drawGradientWindow();
     drawDialogs();
     drawUpdateBanner();
     drawToasts();
@@ -466,6 +480,9 @@ void App::setDocument(std::unique_ptr<Document> d, const std::string& path) {
     stroke_.reset();
     strokeCap_.reset();
     moveActive_ = false;
+    cancelGradient(false);
+    sel3dActive_ = false;
+    docStartUnix_ = (int64_t)std::time(nullptr);
     doc_ = std::move(d);
     hist_.reset();
     filePath_ = path;
@@ -766,6 +783,7 @@ void App::drawFileBrowser() {
 // ---- Edit plumbing ------------------------------------------------------------------------------
 
 bool App::ensureFork(std::function<void()> retry) {
+    if (gradSession_ && !gradCommitting_) cancelGradient();  // any other edit discards the gradient preview
     if (!hist_.needsFork()) {
         pendingFork_.clear();
         return true;
@@ -844,6 +862,7 @@ void App::viewChanged() {
 
 void App::doUndo() {
     if (stroke_ || moveActive_) return;
+    cancelGradient();
     if (hist_.undo(*doc_)) {
         pendingFork_.clear();
         syncDocument();
@@ -853,6 +872,7 @@ void App::doUndo() {
 
 void App::doRedo() {
     if (stroke_ || moveActive_) return;
+    cancelGradient();
     if (hist_.redo(*doc_)) {
         pendingFork_.clear();
         syncDocument();
@@ -862,6 +882,7 @@ void App::doRedo() {
 
 void App::goToNode(int node) {
     if (stroke_ || moveActive_) return;
+    cancelGradient();
     if (hist_.goTo(*doc_, node)) {
         pendingFork_.clear();
         syncDocument();
@@ -994,6 +1015,10 @@ void App::applyShortcuts() {
     }
     if (pressed(ImGuiKey_F1)) startTutorial();
     if (pressed(ImGuiKey_Tab) && !float_.active) swapMainView();
+    if (gradSession_ && tool_ == Tool::Gradient && (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter))) {
+        commitGradient();
+        return;
+    }
     if (float_.active) {
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) applyFloating();
         else if (pressed(ImGuiKey_Escape)) cancelFloating();
@@ -1013,6 +1038,8 @@ void App::applyShortcuts() {
     else if (pressed(ImGuiKey_I)) setTool(Tool::Picker);
     else if (pressed(ImGuiKey_S)) setTool(Tool::Select);
     else if (pressed(ImGuiKey_V)) setTool(Tool::Move);
+    else if (pressed(ImGuiKey_H)) setTool(Tool::Gradient);
+    else if (pressed(ImGuiKey_U)) setTool(Tool::Guide);
     else if (pressed(ImGuiKey_D)) { dualMode_ = !dualMode_; notify(dualMode_ ? tr("Dual Mode on") : tr("Dual Mode off"), 1.5f); }
     else if (pressed(ImGuiKey_X)) std::swap(primary_, secondary_);
     else if (pressed(ImGuiKey_0) || pressed(ImGuiKey_Keypad0)) viewInit_ = false;

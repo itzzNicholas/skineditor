@@ -53,6 +53,9 @@ The in-app welcome window sorts everything into three groups.
 | **Real tools** | **Pencil** (single pixel), **Brush** (soft, Paint.NET style), **Bucket**, **Eraser**, **Line**, color **Picker**, **Select** and **Move**. |
 | **Bucket with a twist** | Hold **Shift** and drag with the left mouse button to *draw the area you want to fill*, release to fill it. |
 | **WYSIWYG 3D editor** | The **big 3D model is the editor**: paint straight on the real skin and see exactly what you get, from any angle. A ring on the model shows where the brush will land (and the mirrored spot in Dual mode). Right-drag rotates, middle-drag moves, wheel zooms. The flat 2D skin stays one click (or `Tab`) away for precise work. |
+| **Gradient tool (zones)** | Select a zone - in 2D *or directly on the 3D model* - and turn it into a gradient, previewed live on the model. Fully adjustable: any number of colors (with transparency), linear / reflected / radial / angular / diamond, angle, size, shift, flat **bands** with dithering, blend modes, opacity, RGB or HSL blending, and a line you can draw by hand. It can run per zone, per face, or **continuously across the whole 3D body**. |
+| **Guide tool** | Draw guide lines on any face, mirrored around its center, with live readouts (*x: 1.5 from the left, 6.5 from the right*) and ready-made templates for **eyes**, so they end up perfectly level and symmetric instead of crooked. Guides show on the model and the skin and are saved in the project. |
+| **Select in 3D** | The Select tool works on the 3D model too: drag a rectangle on a face or click a face to select all of it, then copy, create presets or apply a gradient. |
 | **Grid and guides** | Toggle a **pixel grid**, **face borders**, a vertical + horizontal **center line** and a **center point** on every face - on the 3D model *and* on the 2D skin. They are drawn on the model, so they hide correctly behind it. |
 | **All skin layers** | Edit base *and* outer layer (hat, jacket, sleeves, pants). Hide any layer with the eye; **hold** a row (with a progress animation) to *focus only on that layer* - SkinEditor hides the others for you. Hold again, or pick another, to leave. |
 | **Colors that behave** | Hue/saturation wheel, transparency, paste any **HEX**, color picker right on the skin, and **drop an image on the color panel** to pick a color from the reference (the window closes after the pick). |
@@ -75,6 +78,7 @@ The in-app welcome window sorts everything into three groups.
 * **Skippable first-run tutorial**, always available again at *Tools > App Tutorial* (F1).
 * **English** (default) and **Italiano**.
 * Automatic updates from GitHub.
+* **Discord Rich Presence**: shows the file you are editing, the time spent and the link to this repository on your Discord profile (turn it off in *Preferences*). It needs a Discord application ID: put the ID in the `DISCORD_CLIENT_ID` file before building, or paste it in Preferences.
 * Completely free. No ads. No intrusive anything.
 
 <p align="center">
@@ -93,7 +97,7 @@ The in-app welcome window sorts everything into three groups.
 
 | Action | Keys |
 |---|---|
-| Tools | `P` Pencil - `B` Brush - `G` Bucket - `E` Eraser - `L` Line - `I` Picker - `S` Select - `V` Move |
+| Tools | `P` Pencil - `B` Brush - `G` Bucket - `E` Eraser - `L` Line - `I` Picker - `S` Select - `V` Move - `H` Gradient - `U` Guide |
 | Dual mode / swap colors | `D` / `X` |
 | Brush size | `[` and `]` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
@@ -110,6 +114,8 @@ The in-app welcome window sorts everything into three groups.
 | Rotate the 3D model | right mouse drag in the 3D view (or `Alt` + left drag) |
 | Swap the big view (3D / 2D) | `Tab` |
 | Pixel grid / center lines + points | `Ctrl+G` / `Ctrl+Shift+G` |
+| Apply the gradient preview | `Enter` |
+| Remove a guide | right-click it (2D) / `Ctrl`+click (3D) |
 | Fit to window | `0` |
 | 3D camera presets | `1`-`6` |
 | Tutorial | `F1` |

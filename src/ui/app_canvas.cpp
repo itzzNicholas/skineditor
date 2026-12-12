@@ -192,6 +192,7 @@ void App::drawCanvas(const ImVec2& pos, const ImVec2& size) {
             }
         }
     }
+    drawGuides2D(dl, origin, hovered);
     dl->AddRect(origin, end, IM_COL32(255, 255, 255, 60));
 
     // selection
@@ -199,6 +200,7 @@ void App::drawCanvas(const ImVec2& pos, const ImVec2& size) {
     for (auto& r : sel_)
         dashedRect(dl, ImVec2(origin.x + r.x * zoom_, origin.y + r.y * zoom_), ImVec2(origin.x + r.right() * zoom_, origin.y + r.bottom() * zoom_), now);
 
+    drawGradientAxis2D(dl, origin);
     canvasInput(origin, hovered);
 
     // brush outline / hover texel
@@ -285,7 +287,7 @@ void App::canvasInput(const ImVec2& origin, bool hovered) {
     const bool leftDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 
     // right click without dragging opens the context menu
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !(tool_ == Tool::Guide && hitGuide2D(origin, io.MousePos) >= 0)) {
         rmbTracking_ = true;
         rmbDown_ = io.MousePos;
     }
@@ -366,6 +368,18 @@ void App::canvasInput(const ImVec2& origin, bool hovered) {
             }
             break;
         }
+        case Tool::Gradient: {
+            if (leftClick && !sel_.empty() && grad_.span != GradSpan::Model) {
+                gradAxisDrag_ = true;
+                gradAxisBox_ = gradAxisFace_ = -1;
+                setGradientAxis(tx.x, tx.y, tx.x, tx.y, false);
+                grad_.useAxis = false;  // becomes active once the pointer really moves
+            }
+            break;
+        }
+        case Tool::Guide:
+            guideInput2D(origin, hovered, tx);
+            break;
         case Tool::Move: {
             if (leftClick && !moveActive_) {
                 Image* img = doc_->activeImage();
@@ -379,6 +393,17 @@ void App::canvasInput(const ImVec2& origin, bool hovered) {
                 }
             }
             break;
+        }
+    }
+
+    // gradient line drag
+    if (gradAxisDrag_ && gradAxisBox_ < 0) {
+        if (leftDown) {
+            if (std::fabs(tx.x - grad_.ax0) + std::fabs(tx.y - grad_.ay0) > 0.4f || grad_.useAxis) setGradientAxis(grad_.ax0, grad_.ay0, tx.x, tx.y, false);
+        } else {
+            gradAxisDrag_ = false;
+            setGradientAxis(grad_.ax0, grad_.ay0, grad_.ax1, grad_.ay1, true);
+            if (std::fabs(grad_.ax1 - grad_.ax0) + std::fabs(grad_.ay1 - grad_.ay0) < 0.5f) grad_.useAxis = false;
         }
     }
 

@@ -10,6 +10,7 @@ namespace {
 const TutorialStep kSteps[] = {
     {"", "Hi! Quick tour (about a minute)", "I will point at the main places of SkinEditor. You can skip any time with the Skip button or the Esc key, and see this again from Tools > App Tutorial."},
     {"tools", "Your tools", "Pencil (P), Brush (B), Bucket (G), Eraser (E) and Line (L). Hold Shift with the Bucket and drag to draw the area you want to fill, release to fill it. Dual Mode (D) mirrors everything to the other side of the model."},
+    {"tools", "Gradients and guides", "Select a zone (even on the 3D model) and pick Gradient to fill it with a fully adjustable gradient. The Guide tool (U) draws mirrored lines on a face, so eyes and details are placed perfectly."},
     {"colors", "Colors", "Pick any color with the wheel, set transparency, or paste a HEX code. Drop an image on this panel to pick colors from it. Alt+click on the skin picks a color too."},
     {"view3d", "Your skin in 3D", "This is the heart of SkinEditor: paint directly on the real model and see the result as you draw. Right-drag rotates, middle-drag moves, wheel zooms. The white ring shows exactly where your brush will land. Use the buttons on top for camera views, a pixel grid, center lines and center points."},
     {"canvas", "The flat skin", "The flat texture is here for precise work. Click the swap button (or press Tab) to make it the big view. Wheel zooms, middle button (or Space + drag) moves around, Shift draws a straight line, right-click opens presets and selections."},

@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SKINEDITOR_VERSION_STR LIMIT_COUNT 1)
+# Discord Rich Presence application id (public, from discord.com/developers). Leave the file empty to ship
+# without a built-in id; users can still paste their own in Preferences.
+set(SKINEDITOR_DISCORD_ID "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/DISCORD_CLIENT_ID")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/DISCORD_CLIENT_ID" _discord_line LIMIT_COUNT 1)
+  string(STRIP "${_discord_line}" SKINEDITOR_DISCORD_ID)
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/DISCORD_CLIENT_ID")
 project(SkinEditor VERSION ${SKINEDITOR_VERSION_STR} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -73,6 +81,7 @@ if(SKINEDITOR_BUILD_APP)
   target_link_libraries(skineditor PRIVATE skcore imgui)
   target_compile_definitions(skineditor PRIVATE
     SKINEDITOR_VERSION="${PROJECT_VERSION}"
+    SKINEDITOR_DISCORD_CLIENT_ID="${SKINEDITOR_DISCORD_ID}"
     SKINEDITOR_REPO="itzzNicholas/skineditor")
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(skineditor PRIVATE -Wall -Wextra -Wno-unused-parameter)
